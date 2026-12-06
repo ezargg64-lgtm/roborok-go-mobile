@@ -13,6 +13,11 @@ import (
 
 // CaptureScreenshot captures a screenshot from the device
 func CaptureScreenshot(deviceID, adbPath string) ([]byte, error) {
+	if utils.IsLocalMode(adbPath) {
+		// On-device mode (e.g. via Shizuku): screencap runs directly.
+		cmd := exec.Command("screencap", "-p")
+		return cmd.Output()
+	}
 	cmd := exec.Command(adbPath, "-s", deviceID, "exec-out", "screencap", "-p")
 	return cmd.Output()
 }

@@ -1,3 +1,36 @@
+# RoboRok-Go Mobile — Rise of Kingdoms bot that runs on your phone
+
+> **Fork of [jnesss/roborok-go](https://github.com/jnesss/roborok-go)** (Apache-2.0). All credit for the original bot, its Roboflow models and training data goes to the upstream author. This fork ports it from BlueStacks/emulator to a **real Android phone**.
+
+## What changed in this fork
+
+- **On-device mode for the Go core** — set `"adb_path": "local"` in the config and the bot runs its shell commands (`input tap`, `screencap`, `am`, `monkey`) directly on the phone instead of through a host PC's ADB. The original ADB mode is unchanged. See `config.mobile.example.json`.
+- **Android APK wrapper** (`android-app/`) — a thin app that bundles the Go binary (arm64) and launches it with shell-level privileges via **[Shizuku](https://github.com/RikkaApps/Shizuku)** (no root). You enter your Roboflow API key in the app, press Start, and the bot plays on the phone itself.
+  - Kotlin sources: `android-app/app/src/main/java/`
+  - Equivalent Java sources used for the manual (Gradle-free) build: `android-app/manual-src/`
+  - Prebuilt APK: see the GitHub **Releases** page.
+
+## Requirements
+
+- Android phone (arm64), Rise of Kingdoms installed
+- [Shizuku](https://github.com/RikkaApps/Shizuku) installed and activated (wireless debugging works)
+- A free [Roboflow](https://roboflow.com) account + API key — the upstream models/datasets are public on Roboflow Universe (`rok_tutorial`, `rok_gameplay`), so no training is needed; fork the dataset and train in one click if you want your own copy.
+
+## Build the Go binary for Android
+
+```
+CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags "-s -w" \
+  -o android-app/app/src/main/jniLibs/arm64-v8a/libroborok.so .
+```
+
+Then build `android-app/` with Android Studio/Gradle as usual.
+
+## License
+
+Apache-2.0, same as upstream — see `LICENSE`.
+
+---
+
 # RoboRok: Rise of Kingdoms Automation with Roboflow Vision AI
 
 A sophisticated automation system that uses Roboflow's computer vision capabilities to intelligently play Rise of Kingdoms. This project demonstrates integration of computer vision AI with game automation.

@@ -1,0 +1,23 @@
+# Build outputs
+*.apk
+*.apk.idsig
+*.aab
+
+# Android / Gradle local files
+android-app/.gradle-home/
+android-app/local.properties
+android-app/gradle.properties
+android-app/app/build/
+android-app/build/
+.gradle/
+
+# Bundled Go binary (rebuild: GOOS=android GOARCH=arm64 go build)
+android-app/app/src/main/jniLibs/*/libroborok.so
+
+# Runtime state
+screenshots/
+instance_states.json
+
+# Secrets / local config
+config.json
+*.env

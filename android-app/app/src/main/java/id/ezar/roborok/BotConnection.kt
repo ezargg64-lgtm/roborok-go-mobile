@@ -1,34 +1,49 @@
 package id.ezar.roborok
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.RemoteException
+import android.os.ParcelFileDescriptor
+import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.CopyOnWriteArrayList
+import moe.shizuku.server.IRemoteProcess
+import moe.shizuku.server.IShizukuService
 import rikka.shizuku.Shizuku
 
 /**
  * The single owner of everything Shizuku in the app process: binder state,
- * permission state, and the one IRoborokService user-service binding.
- * MainActivity and OverlayService both render from this class, so the two
- * UIs can never disagree about the connection.
+ * permission state, and the bot process itself. MainActivity and
+ * OverlayService both render from this class, so the two UIs can never
+ * disagree about the connection.
  *
- * Why this exists: before v0.5.4 each UI ran its own Shizuku logic. The
- * activity connected fine, but the overlay's separate binding silently
- * never completed (it refused to bind without permission and nothing in
- * the panel could grant it), so the panel sat forever on "belum
- * terhubung" with a dead Mulai button. Now the panel's HUBUNGKAN button
- * runs the exact same connect sequence as the activity's.
+ * Transport (v0.7.0): the bot runs as a process executed BY the Shizuku
+ * server (IShizukuService.newProcess, reached through the public
+ * Shizuku.getBinder()). Shizuku.newProcess itself is private static in
+ * API 13.1.5 — deprecated, "planned to be removed from Shizuku API 14" —
+ * but the service method behind it is the identical call, and it needs
+ * only the binder + permission.
+ *
+ * Why not a user service anymore: on the owner's MIUI device the
+ * user-service start round-trip (server -> app_process -> sendBinder
+ * back through the manager app's provider) dies silently — bind calls
+ * timed out after 35 s with a trivial service, proven by the Shizuku
+ * Test diagnostic app, while binder delivery and the permission grant
+ * worked perfectly and other apps that execute through the server
+ * (MT Manager, ZArchiver) work on the same phone. newProcess skips that
+ * round-trip entirely: the server runs the command as shell uid.
  *
  * States:
  *   NO_BINDER            — Shizuku server not running, binder not received.
- *   BINDER_NO_PERMISSION — binder alive, user service not connected yet:
- *                          permission missing, or the bind is in flight.
- *   READY                — user service connected; bot commands can run.
+ *   BINDER_NO_PERMISSION — binder alive, permission not granted yet.
+ *   READY                — binder alive + permission granted; bot
+ *                          commands can run.
  *
  * Every Shizuku call is wrapped in try/catch Throwable. With Shizuku
  * stopped, most API calls throw IllegalStateException from
@@ -49,6 +64,15 @@ class BotConnection private constructor(context: Context) {
     companion object {
         private const val PERMISSION_REQUEST_CODE = 0
 
+        private const val WORK_DIR = "/data/local/tmp/roborok"
+        private const val CONFIG_PATH = "$WORK_DIR/config.json"
+
+        // The old user service ran the bot with the inherited environment
+        // plus this PATH override; newProcess replaces the environment
+        // wholesale, so PATH is the one variable we pass explicitly.
+        private val SHELL_ENV = arrayOf("PATH=/system/bin:/system/xbin")
+        private const val LOG_CAP_CHARS = 64 * 1024
+
         @Volatile
         private var instance: BotConnection? = null
 
@@ -62,16 +86,14 @@ class BotConnection private constructor(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<Listener>()
 
-    private var service: IRoborokService? = null
-    private var serviceArgs: Shizuku.UserServiceArgs? = null
-    private var bindInFlight = false
-
     var isPermissionDenied = false
         private set
 
-    /** True while a user-service bind is in flight. */
+    private var permissionRequestInFlight = false
+
+    /** True while a permission request is waiting for the user's answer. */
     val isConnecting: Boolean
-        get() = bindInFlight
+        get() = permissionRequestInFlight
 
     var lastErrorMessage: String? = null
         private set
@@ -80,28 +102,24 @@ class BotConnection private constructor(context: Context) {
     var state: State = State.NO_BINDER
         private set
 
-    private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service = IRoborokService.Stub.asInterface(binder)
-            bindInFlight = false
-            updateState(false)
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            service = null
-            bindInFlight = false
-            updateState(false)
-        }
-    }
+    // The bot process, executed by the Shizuku server. botStdin is the
+    // stream feeding the process's stdin; it is deliberately kept open
+    // for the process's whole lifetime (the old user-service design held
+    // the same pipe open), and closed only by stopBot().
+    private var botProcess: IRemoteProcess? = null
+    private var botStdin: OutputStream? = null
+    private val logBuffer = StringBuilder()
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
         updateState(false)
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        // The user-service binding dies together with the binder.
-        service = null
-        bindInFlight = false
+        // The bot process was a child of the dead server; its binder is
+        // gone with it. Drop the references so isRunning() reports false
+        // instead of throwing at a dead binder forever.
+        botProcess = null
+        botStdin = null
         updateState(false)
     }
 
@@ -112,16 +130,13 @@ class BotConnection private constructor(context: Context) {
     private val permissionListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode != PERMISSION_REQUEST_CODE) return@OnRequestPermissionResultListener
+            permissionRequestInFlight = false
             // Re-check the real permission state instead of trusting
             // the callback value alone: the grant may have been made
             // (or revoked) in Shizuku's own app-management screen, and
             // the UIs must render what Shizuku actually holds now.
-            if (grantResult == PackageManager.PERMISSION_GRANTED || hasPermission()) {
-                isPermissionDenied = false
-                bindUserService()
-            } else {
-                isPermissionDenied = true
-            }
+            isPermissionDenied = !(grantResult == PackageManager.PERMISSION_GRANTED
+                || hasPermission())
             // Force the notify even when the state value did not move
             // (a denial leaves BINDER_NO_PERMISSION unchanged, but the
             // UIs still need to re-render, e.g. "izin ditolak").
@@ -151,7 +166,8 @@ class BotConnection private constructor(context: Context) {
 
     // ---- State ----
 
-    fun isReady(): Boolean = service != null
+    /** READY means exactly: binder received + permission granted. */
+    fun isReady(): Boolean = hasPermission()
 
     /** True when the binder is alive and Shizuku permission is granted. */
     fun hasPermission(): Boolean {
@@ -165,27 +181,24 @@ class BotConnection private constructor(context: Context) {
 
     /**
      * Recompute the state from Shizuku right now and notify on change.
-     * Also completes a connection the user already authorized elsewhere:
-     * when the binder is alive and permission is already granted (for
-     * example granted from Shizuku's own app-management list, where no
-     * callback reaches this app) but the user service is not bound yet,
-     * bind now so the state can reach READY without another tap. This
-     * never triggers a permission request; asking stays in connect().
+     * This is also what completes a connection the user authorized
+     * elsewhere: a grant made in Shizuku's own app-management screen
+     * produces no callback here, but the next refresh() recomputes the
+     * state from checkSelfPermission() and lands on READY. It never
+     * triggers a permission request; asking stays in connect().
      */
     fun refresh() {
         updateState(false)
-        if (state == State.BINDER_NO_PERMISSION && service == null &&
-            !bindInFlight && hasPermission()
-        ) {
-            bindUserService()
-            updateState(false)
-        }
     }
 
     private fun computeState(): State {
-        if (service != null) return State.READY
         return try {
-            if (!Shizuku.pingBinder()) State.NO_BINDER else State.BINDER_NO_PERMISSION
+            if (!Shizuku.pingBinder()) return State.NO_BINDER
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                State.READY
+            } else {
+                State.BINDER_NO_PERMISSION
+            }
         } catch (_: Throwable) {
             State.NO_BINDER
         }
@@ -207,93 +220,239 @@ class BotConnection private constructor(context: Context) {
     // ---- Connect sequence (shared by the activity and the panel) ----
 
     /**
-     * Runs the full connect sequence: binder check, permission request if
-     * needed, then the user-service bind. Permission results and the bind
-     * itself complete asynchronously; observers are notified on every
-     * state change, including the final READY.
+     * Runs the connect sequence: binder check, then the permission
+     * request if needed. There is no bind step anymore — READY is
+     * reached the moment the permission lands, which the permission
+     * listener reports to observers.
      */
     fun connect(): ConnectResult {
         isPermissionDenied = false
         lastErrorMessage = null
         return try {
-            if (service != null) return ConnectResult.READY
             if (!Shizuku.pingBinder()) {
                 updateState(false)
                 return ConnectResult.NO_BINDER
             }
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                bindUserService()
                 updateState(false)
-                if (bindInFlight || service != null) ConnectResult.CONNECTING
-                else ConnectResult.ERROR
+                ConnectResult.READY
             } else {
+                permissionRequestInFlight = true
                 Shizuku.requestPermission(PERMISSION_REQUEST_CODE)
                 updateState(false)
                 ConnectResult.PERMISSION_REQUESTED
             }
         } catch (e: Throwable) {
-            lastErrorMessage = e.message
+            permissionRequestInFlight = false
+            lastErrorMessage = describe(e)
             updateState(false)
             ConnectResult.ERROR
         }
     }
 
-    private fun bindUserService() {
-        if (service != null || bindInFlight) return
-        try {
-            // Args construction stays inside the try: merely loading the
-            // Shizuku class can throw NoClassDefFoundError when a Shizuku
-            // library class is missing, and that is an Error.
-            if (serviceArgs == null) {
-                serviceArgs = Shizuku.UserServiceArgs(
-                    ComponentName(appContext.packageName, RoborokService::class.java.name)
-                ).daemon(false).processNameSuffix("bot").debuggable(false).version(1)
+    // ---- Remote process plumbing ----
+
+    /**
+     * The one transport primitive: ask the Shizuku server to execute a
+     * command as shell uid. This is the call the private
+     * Shizuku.newProcess wraps; we reach the same IShizukuService
+     * method through the public Shizuku.getBinder().
+     */
+    private fun newProcess(cmd: Array<String>, env: Array<String>?, dir: String?): IRemoteProcess {
+        val binder: IBinder = Shizuku.getBinder()
+            ?: throw IllegalStateException("binder Shizuku belum diterima")
+        val service = IShizukuService.Stub.asInterface(binder)
+        return service.newProcess(cmd, env, dir)
+            ?: throw IllegalStateException("server Shizuku mengembalikan proses null")
+    }
+
+    private fun inputOf(pfd: ParcelFileDescriptor): InputStream =
+        ParcelFileDescriptor.AutoCloseInputStream(pfd)
+
+    private fun outputOf(pfd: ParcelFileDescriptor): OutputStream =
+        ParcelFileDescriptor.AutoCloseOutputStream(pfd)
+
+    private fun readFully(input: InputStream): String {
+        input.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            while (true) {
+                val n = stream.read(buffer)
+                if (n == -1) break
+                out.write(buffer, 0, n)
             }
-            bindInFlight = true
-            Shizuku.bindUserService(serviceArgs!!, serviceConnection)
-        } catch (e: Throwable) {
-            bindInFlight = false
-            lastErrorMessage = e.message
+            return out.toString(StandardCharsets.UTF_8.name())
         }
+    }
+
+    private fun describe(e: Throwable): String {
+        val msg = e.message
+        return e.javaClass.simpleName + (if (msg != null) ": $msg" else "")
+    }
+
+    // ---- Log buffer (what tailLog serves; the UIs poll it) ----
+
+    private fun appendLog(line: String) {
+        synchronized(logBuffer) {
+            logBuffer.append(line).append('\n')
+            if (logBuffer.length > LOG_CAP_CHARS) {
+                val cut = logBuffer.indexOf("\n", logBuffer.length - LOG_CAP_CHARS)
+                if (cut >= 0) {
+                    logBuffer.delete(0, cut + 1)
+                }
+            }
+        }
+    }
+
+    /** Copies one stream of the bot process into the log, line by line. */
+    private fun pumpStream(process: IRemoteProcess, stdout: Boolean) {
+        val thread = Thread({
+            try {
+                val reader = BufferedReader(InputStreamReader(
+                    inputOf(if (stdout) process.inputStream else process.errorStream),
+                    StandardCharsets.UTF_8))
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    appendLog(line)
+                }
+            } catch (_: Throwable) {
+                // Stream closed by stopBot() or a dead binder: the
+                // watcher thread reports the process exit itself.
+            }
+        }, if (stdout) "roborok-log-stdout" else "roborok-log-stderr")
+        thread.isDaemon = true
+        thread.start()
+    }
+
+    /** Notes the bot's exit in the log once it ends, however it ends. */
+    private fun watchExit(process: IRemoteProcess) {
+        val thread = Thread({
+            try {
+                val code = process.waitFor()
+                appendLog("Proses bot berakhir, exit=$code.")
+            } catch (e: Throwable) {
+                appendLog("Proses bot terputus: " + describe(e))
+            }
+            synchronized(this) {
+                if (botProcess === process) {
+                    botProcess = null
+                    botStdin = null
+                }
+            }
+        }, "roborok-exit-watch")
+        thread.isDaemon = true
+        thread.start()
     }
 
     // ---- Bot commands (valid only in READY; safe no-ops otherwise) ----
 
-    /** Returns the service's start code, or -1 when not ready / on error. */
+    /**
+     * Starts the bot. Returns 0 when started, 1 when already running,
+     * -1 on failure; failures are written to the log AND kept in
+     * lastErrorMessage so the UIs can show them instead of swallowing
+     * them (the old binding swallowed bind errors on two of three paths).
+     *
+     * Two server-executed steps mirror what the old user service did,
+     * so the Go binary's interface is unchanged:
+     *   1. setup — mkdir the work dir and write config.json into it,
+     *      the JSON fed through the setup process's stdin;
+     *   2. launch — run the Go binary with the work dir as cwd and the
+     *      same PATH the old service set, stdin held open, stdout and
+     *      stderr pumped into the log buffer.
+     */
     fun startBot(configJson: String): Int {
-        val svc = service ?: return -1
-        val binaryPath = appContext.applicationInfo.nativeLibraryDir + "/libroborok.so"
+        if (isRunning()) return 1
+        if (!isReady()) {
+            lastErrorMessage = "Shizuku belum siap (binder/izin belum lengkap)"
+            appendLog("Gagal memulai bot: $lastErrorMessage")
+            return -1
+        }
         return try {
-            svc.startBot(configJson, binaryPath)
-        } catch (_: RemoteException) {
+            // 1. Setup: create the work dir, write the config via stdin.
+            val setup = newProcess(
+                arrayOf("/system/bin/sh", "-c",
+                    "mkdir -p $WORK_DIR && cat > $CONFIG_PATH"),
+                SHELL_ENV, null)
+            val setupIn = outputOf(setup.outputStream)
+            setupIn.write(configJson.toByteArray(StandardCharsets.UTF_8))
+            setupIn.flush()
+            setupIn.close()
+            val finished = setup.waitForTimeout(15, "SECONDS")
+            val setupExit = if (finished) setup.exitValue() else -1
+            val setupOut = readFully(inputOf(setup.inputStream))
+            val setupErr = readFully(inputOf(setup.errorStream))
+            if (!finished || setupExit != 0) {
+                throw IllegalStateException(
+                    "setup config gagal (exit=$setupExit)" +
+                        (if (setupErr.isNotBlank()) ": ${setupErr.trim()}" else "") +
+                        (if (setupOut.isNotBlank()) " / ${setupOut.trim()}" else ""))
+            }
+
+            // 2. Launch: the Go binary, stdin held open for its lifetime.
+            val binaryPath =
+                appContext.applicationInfo.nativeLibraryDir + "/libroborok.so"
+            val process = newProcess(arrayOf(binaryPath), SHELL_ENV, WORK_DIR)
+            val stdin = outputOf(process.outputStream)
+            synchronized(this) {
+                botProcess = process
+                botStdin = stdin
+            }
+            pumpStream(process, true)
+            pumpStream(process, false)
+            watchExit(process)
+            lastErrorMessage = null
+            appendLog("Bot dimulai (proses dijalankan server Shizuku).")
+            0
+        } catch (e: Throwable) {
+            lastErrorMessage = describe(e)
+            appendLog("Gagal memulai bot: $lastErrorMessage")
+            synchronized(this) {
+                botProcess = null
+                botStdin = null
+            }
             -1
         }
     }
 
+    /** Stops the bot: close its stdin first, then destroy the process. */
     fun stopBot() {
-        val svc = service ?: return
-        try {
-            svc.stopBot()
-        } catch (_: RemoteException) {
+        val process: IRemoteProcess?
+        val stdin: OutputStream?
+        synchronized(this) {
+            process = botProcess
+            stdin = botStdin
+            botProcess = null
+            botStdin = null
+        }
+        if (stdin != null) {
+            try {
+                stdin.close()
+            } catch (_: Throwable) {
+            }
+        }
+        if (process != null) {
+            try {
+                process.destroy()
+            } catch (_: Throwable) {
+            }
         }
     }
 
     fun isRunning(): Boolean {
-        val svc = service ?: return false
+        val process = synchronized(this) { botProcess } ?: return false
         return try {
-            svc.isRunning
-        } catch (_: RemoteException) {
+            process.alive()
+        } catch (_: Throwable) {
             false
         }
     }
 
-    /** Returns the log tail, or null when not ready / on error. */
-    fun tailLog(maxChars: Int): String? {
-        val svc = service ?: return null
-        return try {
-            svc.tailLog(maxChars)
-        } catch (_: RemoteException) {
-            null
+    /** Returns the tail of the bot log ("(log kosong)" while empty). */
+    fun tailLog(maxChars: Int): String {
+        synchronized(logBuffer) {
+            if (logBuffer.isEmpty()) return "(log kosong)"
+            if (logBuffer.length <= maxChars) return logBuffer.toString()
+            return logBuffer.substring(logBuffer.length - maxChars)
         }
     }
 }

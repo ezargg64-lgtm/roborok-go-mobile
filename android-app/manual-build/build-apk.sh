@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Manual (Gradle-free) APK build for RoboRok.
-# Pipeline: Go cross-build -> aidl -> javac -> d8 -> aapt2 link -> zipalign -> apksigner.
+# Pipeline: Go cross-build -> javac -> d8 -> aapt2 link -> zipalign -> apksigner.
 # Usage: bash build-apk.sh [versionCode] [versionName]
 set -euo pipefail
 
@@ -64,23 +64,16 @@ sed -e 's/\${applicationId}/id.ezar.roborok/' \
     "$REPO/android-app/app/src/main/AndroidManifest.xml" > "$WORK/AndroidManifest.xml"
 grep -o 'package="[^"]*"' "$WORK/AndroidManifest.xml"
 
-echo "== 4. aidl =="
-"$BT/aidl" -I"$REPO/android-app/app/src/main/aidl" -o"$WORK/gen" \
-  "$REPO/android-app/app/src/main/aidl/id/ezar/roborok/IRoborokService.aidl"
-find "$WORK/gen" -name "*.java"
-
-echo "== 5. javac =="
+echo "== 4. javac =="
 javac -encoding UTF-8 -source 11 -target 11 \
   -cp "$ANDROID_JAR:$SHIZUKU_CP" \
   -d "$WORK/classes" \
   "$REPO/android-app/manual-src/id/ezar/roborok/MainActivity.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/RoborokApp.java" \
-  "$REPO/android-app/manual-src/id/ezar/roborok/RoborokService.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/BotConfig.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/BotConnection.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/OverlayService.java" \
-  "$REPO/android-app/manual-src/id/ezar/roborok/Ui.java" \
-  "$WORK/gen/id/ezar/roborok/IRoborokService.java"
+  "$REPO/android-app/manual-src/id/ezar/roborok/Ui.java"
 
 echo "== 6. d8 =="
 cd "$WORK/classes" && jar cf "$WORK/app-classes.jar" . && cd "$WORK"

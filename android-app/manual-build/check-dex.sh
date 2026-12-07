@@ -52,11 +52,12 @@ REQUIRED=(
   'Lmoe/shizuku/server/IShizukuApplication$Stub;'
   'Lmoe/shizuku/server/IShizukuService;'
   'Lmoe/shizuku/server/IShizukuService$Stub;'
+  'Lmoe/shizuku/server/IRemoteProcess;'
+  'Lmoe/shizuku/server/IRemoteProcess$Stub;'
   'Lid/ezar/roborok/MainActivity;'
   'Lid/ezar/roborok/RoborokApp;'
   'Lid/ezar/roborok/BotConnection;'
   'Lid/ezar/roborok/OverlayService;'
-  'Lid/ezar/roborok/RoborokService;'
 )
 for cls in "${REQUIRED[@]}"; do
   if grep -qxF "$cls" defined.txt; then

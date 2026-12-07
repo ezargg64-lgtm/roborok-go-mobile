@@ -8,9 +8,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
-import android.graphics.Color;
 import android.graphics.PixelFormat;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
@@ -64,6 +62,7 @@ public class OverlayService extends Service {
 
     private LinearLayout panelView;
     private WindowManager.LayoutParams panelParams;
+    private GradientDrawable panelStatusDotBg;
     private TextView panelStatusView;
     private TextView panelLogView;
     private ScrollView panelLogScroll;
@@ -192,14 +191,14 @@ public class OverlayService extends Service {
         iconSizePx = dp(56);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xFF3949AB);
-        bg.setStroke(dp(2), 0xFF9FA8DA);
+        bg.setColor(Ui.PRIMARY_CONTAINER);
+        bg.setStroke(dp(1), Ui.PRIMARY);
 
         iconView = new TextView(this);
         iconView.setText("R");
         iconView.setTextSize(24f);
-        iconView.setTypeface(Typeface.DEFAULT_BOLD);
-        iconView.setTextColor(Color.WHITE);
+        iconView.setTypeface(Ui.headingFont(this));
+        iconView.setTextColor(Ui.ON_PRIMARY_CONTAINER);
         iconView.setGravity(Gravity.CENTER);
         iconView.setBackground(bg);
         iconView.setAlpha(IDLE_ALPHA);
@@ -220,12 +219,13 @@ public class OverlayService extends Service {
     private void buildPanel() {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(16));
-        bg.setColor(0xE6212121);
+        bg.setCornerRadius(dp(20));
+        bg.setColor(0xF2141A20);
+        bg.setStroke(dp(1), Ui.OUTLINE_VAR);
 
         panelView = new LinearLayout(this);
         panelView.setOrientation(LinearLayout.VERTICAL);
-        panelView.setPadding(dp(14), dp(10), dp(14), dp(12));
+        panelView.setPadding(dp(16), dp(14), dp(16), dp(16));
         panelView.setBackground(bg);
         panelView.setVisibility(View.GONE);
 
@@ -234,52 +234,80 @@ public class OverlayService extends Service {
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText("RoboRok");
-        title.setTextSize(15f);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(Color.WHITE);
+        title.setTextSize(16f);
+        title.setTypeface(Ui.headingFont(this));
+        title.setTextColor(Ui.TEXT);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        Button closeBtn = smallButton("✕");
+        Button closeBtn = new Button(this);
+        closeBtn.setText("✕");
+        closeBtn.setTextSize(13f);
+        closeBtn.setTextColor(Ui.TEXT);
+        closeBtn.setAllCaps(false);
+        closeBtn.setBackground(Ui.circleBg(Ui.CARD_HIGHEST));
+        closeBtn.setPadding(0, 0, 0, 0);
+        closeBtn.setMinWidth(0);
+        closeBtn.setMinimumWidth(0);
         closeBtn.setOnClickListener(v -> setPanelVisible(false));
-        header.addView(closeBtn);
+        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
         panelView.addView(header);
 
+        LinearLayout statusRow = new LinearLayout(this);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusRow.setPadding(0, dp(10), 0, dp(12));
+        panelStatusDotBg = Ui.circleBg(Ui.ERROR);
+        View statusDot = new View(this);
+        statusDot.setBackground(panelStatusDotBg);
+        statusRow.addView(statusDot, new LinearLayout.LayoutParams(dp(10), dp(10)));
         panelStatusView = new TextView(this);
-        panelStatusView.setTextSize(12f);
-        panelStatusView.setTextColor(0xFFB0BEC5);
-        panelStatusView.setPadding(0, dp(4), 0, dp(6));
-        panelView.addView(panelStatusView);
+        panelStatusView.setTextSize(13f);
+        panelStatusView.setTypeface(Ui.bodyFont(this));
+        panelStatusView.setTextColor(Ui.TEXT_VAR);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        statusLp.leftMargin = dp(8);
+        statusRow.addView(panelStatusView, statusLp);
+        panelView.addView(statusRow);
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        panelConnectBtn = smallButton("HUBUNGKAN");
+        panelConnectBtn = pillButton("HUBUNGKAN", Ui.PRIMARY, Ui.ON_PRIMARY);
         panelConnectBtn.setOnClickListener(v -> connectFromPanel());
-        btnRow.addView(panelConnectBtn);
-        panelStartBtn = smallButton("Mulai");
+        btnRow.addView(panelConnectBtn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        panelStartBtn = pillButton("Mulai", Ui.PRIMARY_CONTAINER, Ui.ON_PRIMARY_CONTAINER);
         panelStartBtn.setOnClickListener(v -> startBotFromPanel());
-        btnRow.addView(panelStartBtn);
-        panelStopBtn = smallButton("Stop");
+        btnRow.addView(panelStartBtn, rowButtonLp());
+        panelStopBtn = pillButton("Stop", Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER);
         panelStopBtn.setOnClickListener(v -> stopBotFromPanel());
-        btnRow.addView(panelStopBtn);
-        Button openBtn = smallButton("Buka Aplikasi");
+        btnRow.addView(panelStopBtn, rowButtonLp());
+        Button openBtn = pillButton("Buka Aplikasi", Ui.CARD_HIGHEST, Ui.TEXT);
         openBtn.setOnClickListener(v -> {
             Intent intent = new Intent(this, MainActivity.class)
                     .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(intent);
             setPanelVisible(false);
         });
-        btnRow.addView(openBtn);
+        btnRow.addView(openBtn, rowButtonLp());
         panelView.addView(btnRow);
 
+        LinearLayout logPanel = new LinearLayout(this);
+        logPanel.setOrientation(LinearLayout.VERTICAL);
+        logPanel.setBackground(Ui.insetBg(this));
+        logPanel.setPadding(dp(8), dp(8), dp(8), dp(8));
         panelLogView = new TextView(this);
         panelLogView.setTextSize(10f);
-        panelLogView.setTypeface(Typeface.MONOSPACE);
-        panelLogView.setTextColor(0xFFCFD8DC);
+        panelLogView.setTypeface(Ui.monoFont(this));
+        panelLogView.setTextColor(Ui.TEXT_VAR);
         panelLogScroll = new ScrollView(this);
         panelLogScroll.addView(panelLogView);
-        panelView.addView(panelLogScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(150)));
-        panelLogView.setPadding(0, dp(6), 0, 0);
+        logPanel.addView(panelLogScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(150));
+        logLp.topMargin = dp(12);
+        panelView.addView(logPanel, logLp);
 
         int panelWidth = Math.min(dp(320),
                 getResources().getDisplayMetrics().widthPixels - dp(24));
@@ -293,11 +321,21 @@ public class OverlayService extends Service {
         panelParams.y = 0;
     }
 
-    private Button smallButton(String text) {
+    private LinearLayout.LayoutParams rowButtonLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = dp(6);
+        return lp;
+    }
+
+    private Button pillButton(String text, int fill, int textColor) {
         Button button = new Button(this);
         button.setText(text);
         button.setTextSize(12f);
-        button.setPadding(dp(6), 0, dp(6), 0);
+        Ui.stylePillButton(this, button, fill, textColor);
+        button.setPadding(dp(8), dp(8), dp(8), dp(8));
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
         return button;
     }
 
@@ -455,10 +493,27 @@ public class OverlayService extends Service {
         if (panelStatusView == null || botConnection == null) return;
         BotConnection.State state = botConnection.getState();
         boolean ready = state == BotConnection.State.READY;
+        if (panelStatusDotBg != null) {
+            switch (state) {
+                case READY:
+                    panelStatusDotBg.setColor(Ui.SUCCESS);
+                    break;
+                case BINDER_NO_PERMISSION:
+                    panelStatusDotBg.setColor(Ui.WARNING);
+                    break;
+                default:
+                    panelStatusDotBg.setColor(Ui.ERROR);
+                    break;
+            }
+        }
         // HUBUNGKAN only while unconnected; Mulai/Stop only once READY.
         panelConnectBtn.setVisibility(ready ? View.GONE : View.VISIBLE);
         panelStartBtn.setVisibility(ready ? View.VISIBLE : View.GONE);
         panelStopBtn.setVisibility(ready ? View.VISIBLE : View.GONE);
+        // When HUBUNGKAN hides, Mulai becomes the first button in the row.
+        LinearLayout.LayoutParams startLp =
+                (LinearLayout.LayoutParams) panelStartBtn.getLayoutParams();
+        if (startLp != null) startLp.leftMargin = ready ? 0 : dp(6);
         if (!ready) {
             switch (state) {
                 case NO_BINDER:

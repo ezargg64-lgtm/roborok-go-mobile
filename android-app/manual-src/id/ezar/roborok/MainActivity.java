@@ -5,14 +5,18 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -23,9 +27,7 @@ import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 
-import org.json.JSONArray;
 import org.json.JSONException;
-import org.json.JSONObject;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -39,10 +41,9 @@ public class MainActivity extends Activity {
     private static final String[] GATHER_TYPES = {"any", "food", "wood", "stone", "gold"};
 
     // Vision providers from the Go core's GlobalConfig (vision_provider):
-    // display labels next to the config values they map to.
+    // short segment labels next to the config values they map to.
     private static final String[] PROVIDER_VALUES = {"roboflow", "gemini", "hybrid"};
-    private static final String[] PROVIDER_LABELS = {
-            "Roboflow", "Gemini (AI)", "Hybrid (Roboflow + Gemini)"};
+    private static final String[] PROVIDER_SEGMENT_LABELS = {"Roboflow", "Gemini", "Hybrid"};
 
     // Per-instance feature flags from the Go core's InstanceConfig
     // (internal/utils/config.go), in display order: {config key, label, default}.
@@ -59,13 +60,17 @@ public class MainActivity extends Activity {
     };
 
     private SharedPreferences prefs;
-    private Spinner providerSpinner;
+    private int providerIndex = 0;
+    private final TextView[] providerSegments = new TextView[PROVIDER_VALUES.length];
     private EditText apiKeyInput;
     private EditText geminiKeyInput;
     private EditText civInput;
-    private EditText barbLevelInput;
+    private int barbLevel = 1;
+    private TextView barbLevelView;
     private Spinner gatherTypeSpinner;
     private final Map<String, Switch> featureSwitches = new LinkedHashMap<>();
+    private LinearLayout pillView;
+    private GradientDrawable pillDotBg;
     private TextView shizukuStatusView;
     private TextView overlayStatusView;
     private Switch overlaySwitch;
@@ -92,16 +97,26 @@ public class MainActivity extends Activity {
         switch (botConnection.getState()) {
             case READY:
                 shizukuStatusView.setText("Shizuku: terhubung");
+                stylePill(Ui.SUCCESS_CONTAINER, Ui.ON_SUCCESS_CONTAINER, Ui.SUCCESS);
                 break;
             case NO_BINDER:
                 shizukuStatusView.setText("Shizuku: belum aktif");
+                stylePill(Ui.CARD_HIGHEST, Ui.TEXT_VAR, Ui.ERROR);
                 break;
             case BINDER_NO_PERMISSION:
                 shizukuStatusView.setText(botConnection.isPermissionDenied()
                         ? "Shizuku: izin ditolak"
                         : "Shizuku: aktif — tekan Hubungkan Shizuku");
+                stylePill(Ui.WARNING_CONTAINER, Ui.ON_WARNING_CONTAINER, Ui.WARNING);
                 break;
         }
+    }
+
+    private void stylePill(int bg, int textColor, int dotColor) {
+        if (pillView == null) return;
+        pillView.setBackground(Ui.pillBg(this, bg));
+        shizukuStatusView.setTextColor(textColor);
+        if (pillDotBg != null) pillDotBg.setColor(dotColor);
     }
 
     @Override
@@ -109,140 +124,334 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
+        getWindow().setStatusBarColor(Ui.BG);
+        getWindow().setNavigationBarColor(Ui.BG);
+        View decor = getWindow().getDecorView();
+        decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(40, 48, 40, 32);
+        root.setPadding(dp(16), dp(16), dp(16), dp(24));
+        root.setBackgroundColor(Ui.BG);
+
+        // ---- Header: icon tile + title + Shizuku status pill ----
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tile = new TextView(this);
+        tile.setText("R");
+        tile.setGravity(Gravity.CENTER);
+        tile.setTextSize(20f);
+        tile.setTypeface(Ui.headingFont(this));
+        tile.setTextColor(Ui.ON_PRIMARY_CONTAINER);
+        GradientDrawable tileBg = new GradientDrawable();
+        tileBg.setShape(GradientDrawable.RECTANGLE);
+        tileBg.setColor(Ui.PRIMARY_CONTAINER);
+        tileBg.setCornerRadius(dp(12));
+        tile.setBackground(tileBg);
+        header.addView(tile, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         TextView title = new TextView(this);
-        title.setText("RoboRok — Rise of Kingdoms Bot");
-        title.setTextSize(20f);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        root.addView(title);
+        title.setText("RoboRok");
+        title.setTextSize(24f);
+        title.setTypeface(Ui.headingFont(this));
+        title.setTextColor(Ui.TEXT);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.leftMargin = dp(10);
+        header.addView(title, titleLp);
 
-        // ---- Koneksi ----
-        root.addView(sectionHeader("Koneksi"));
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Butuh: aplikasi Shizuku terpasang & aktif, lalu izin diberikan ke RoboRok.");
-        subtitle.setTextSize(13f);
-        root.addView(subtitle);
+        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
+        pillView = new LinearLayout(this);
+        pillView.setOrientation(LinearLayout.HORIZONTAL);
+        pillView.setGravity(Gravity.CENTER_VERTICAL);
+        pillView.setPadding(dp(12), dp(6), dp(12), dp(6));
+        pillView.setBackground(Ui.pillBg(this, Ui.CARD_HIGHEST));
+        pillDotBg = Ui.circleBg(Ui.ERROR);
+        View pillDot = new View(this);
+        pillDot.setBackground(pillDotBg);
+        pillView.addView(pillDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
         shizukuStatusView = new TextView(this);
         shizukuStatusView.setText("Shizuku: belum terhubung");
-        shizukuStatusView.setTextSize(14f);
-        root.addView(shizukuStatusView);
+        shizukuStatusView.setTextSize(12f);
+        shizukuStatusView.setTypeface(Ui.bodySemiFont(this));
+        shizukuStatusView.setTextColor(Ui.TEXT_VAR);
+        shizukuStatusView.setSingleLine(true);
+        shizukuStatusView.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams pillTextLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        pillTextLp.leftMargin = dp(6);
+        pillView.addView(shizukuStatusView, pillTextLp);
+        header.addView(pillView);
+        root.addView(header);
+
+        // ---- Koneksi ----
+        LinearLayout koneksi = card();
+        koneksi.addView(cardTitle("Koneksi"));
+        TextView subtitle = bodyText(
+                "Butuh: aplikasi Shizuku terpasang & aktif, lalu izin diberikan ke RoboRok.",
+                13f, Ui.TEXT_VAR);
+        subtitle.setPadding(0, 0, 0, dp(12));
+        koneksi.addView(subtitle);
 
         Button connectBtn = new Button(this);
         connectBtn.setText("Hubungkan Shizuku");
+        Ui.stylePillButton(this, connectBtn, Ui.PRIMARY_CONTAINER, Ui.ON_PRIMARY_CONTAINER);
+        connectBtn.setTextSize(14f);
+        connectBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
         connectBtn.setOnClickListener(v -> connectShizuku());
-        root.addView(connectBtn);
+        koneksi.addView(connectBtn, matchWrap());
 
-        overlayStatusView = new TextView(this);
-        overlayStatusView.setText("Overlay: nonaktif");
-        overlayStatusView.setTextSize(14f);
-        root.addView(overlayStatusView);
-
+        LinearLayout overlayRow = new LinearLayout(this);
+        overlayRow.setOrientation(LinearLayout.HORIZONTAL);
+        overlayRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams overlayRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        overlayRowLp.topMargin = dp(14);
+        TextView overlayLabel = bodyText("Ikon mengambang (overlay)", 14f, Ui.TEXT);
+        overlayRow.addView(overlayLabel, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         overlaySwitch = new Switch(this);
-        overlaySwitch.setText("Ikon mengambang (overlay)");
-        overlaySwitch.setTextSize(14f);
-        root.addView(overlaySwitch);
+        Ui.styleSwitch(overlaySwitch);
+        overlayRow.addView(overlaySwitch);
+        koneksi.addView(overlayRow, overlayRowLp);
+
+        overlayStatusView = bodyText("Overlay: nonaktif", 12f, Ui.TEXT_VAR);
+        overlayStatusView.setPadding(0, dp(4), 0, 0);
+        koneksi.addView(overlayStatusView);
+        root.addView(koneksi);
 
         // ---- Vision ----
-        root.addView(sectionHeader("Vision"));
-        TextView providerLabel = new TextView(this);
-        providerLabel.setText("Provider deteksi (vision_provider)");
-        providerLabel.setTextSize(13f);
-        root.addView(providerLabel);
-        providerSpinner = new Spinner(this);
-        ArrayAdapter<String> providerAdapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_item, PROVIDER_LABELS);
-        providerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        providerSpinner.setAdapter(providerAdapter);
-        root.addView(providerSpinner);
+        LinearLayout vision = card();
+        vision.addView(cardTitle("Vision"));
 
-        apiKeyInput = new EditText(this);
+        LinearLayout segTrack = new LinearLayout(this);
+        segTrack.setOrientation(LinearLayout.HORIZONTAL);
+        segTrack.setBackground(Ui.segmentTrackBg(this));
+        segTrack.setPadding(dp(4), dp(4), dp(4), dp(4));
+        for (int i = 0; i < PROVIDER_SEGMENT_LABELS.length; i++) {
+            final int idx = i;
+            TextView seg = new TextView(this);
+            seg.setText(PROVIDER_SEGMENT_LABELS[i]);
+            seg.setGravity(Gravity.CENTER);
+            seg.setTextSize(12f);
+            seg.setTypeface(Ui.bodySemiFont(this));
+            seg.setPadding(0, dp(8), 0, dp(8));
+            seg.setOnClickListener(v -> {
+                providerIndex = idx;
+                styleSegments();
+                savePrefs();
+            });
+            providerSegments[i] = seg;
+            segTrack.addView(seg, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        vision.addView(segTrack);
+        styleSegments();
+
+        vision.addView(fieldLabel("Roboflow API key"));
+        apiKeyInput = styledEditText(true);
         apiKeyInput.setHint("Roboflow API key");
         apiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        root.addView(apiKeyInput);
+        vision.addView(apiKeyInput);
 
-        geminiKeyInput = new EditText(this);
+        vision.addView(fieldLabel("Gemini API key"));
+        geminiKeyInput = styledEditText(true);
         geminiKeyInput.setHint("Gemini API key (gratis dari Google AI Studio)");
         geminiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        root.addView(geminiKeyInput);
+        vision.addView(geminiKeyInput);
 
-        civInput = new EditText(this);
+        vision.addView(fieldLabel("Peradaban"));
+        civInput = styledEditText(false);
         civInput.setHint("Peradaban (cth: china)");
         civInput.setInputType(InputType.TYPE_CLASS_TEXT);
-        root.addView(civInput);
+        vision.addView(civInput);
+        root.addView(vision);
 
         // ---- Fitur ----
-        root.addView(sectionHeader("Fitur"));
+        LinearLayout fitur = card();
+        fitur.addView(cardTitle("Fitur"));
+        boolean firstRow = true;
         for (Object[] feature : FEATURES) {
+            if (!firstRow) fitur.addView(divider());
+            firstRow = false;
             String key = (String) feature[0];
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+            TextView label = bodyText((String) feature[1], 14f, Ui.TEXT);
+            row.addView(label, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             Switch sw = new Switch(this);
-            sw.setText(feature[1] + "  (" + key + ")");
-            sw.setTextSize(14f);
+            Ui.styleSwitch(sw);
             featureSwitches.put(key, sw);
-            root.addView(sw);
+            row.addView(sw);
+            fitur.addView(row);
         }
+        root.addView(fitur);
 
         // ---- Pengaturan ----
-        root.addView(sectionHeader("Pengaturan"));
-        TextView barbLabel = new TextView(this);
-        barbLabel.setText("Level barbarian (barbarian_level)");
-        barbLabel.setTextSize(13f);
-        root.addView(barbLabel);
-        barbLevelInput = new EditText(this);
-        barbLevelInput.setHint("1");
-        barbLevelInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        root.addView(barbLevelInput);
+        LinearLayout pengaturan = card();
+        pengaturan.addView(cardTitle("Pengaturan"));
 
-        TextView gatherLabel = new TextView(this);
-        gatherLabel.setText("Jenis resource gathering (gather_resource_type)");
-        gatherLabel.setTextSize(13f);
-        root.addView(gatherLabel);
+        LinearLayout barbRow = new LinearLayout(this);
+        barbRow.setOrientation(LinearLayout.HORIZONTAL);
+        barbRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView barbLabel = bodyText("Level barbarian", 14f, Ui.TEXT);
+        barbRow.addView(barbLabel, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout stepper = new LinearLayout(this);
+        stepper.setOrientation(LinearLayout.HORIZONTAL);
+        stepper.setGravity(Gravity.CENTER_VERTICAL);
+        stepper.setBackground(Ui.inputBg(this));
+        stepper.setPadding(dp(4), dp(4), dp(4), dp(4));
+        Button decBtn = stepButton("−");
+        decBtn.setOnClickListener(v -> {
+            if (barbLevel > 1) {
+                barbLevel--;
+                barbLevelView.setText(String.valueOf(barbLevel));
+                savePrefs();
+            }
+        });
+        stepper.addView(decBtn);
+        barbLevelView = new TextView(this);
+        barbLevelView.setText("1");
+        barbLevelView.setGravity(Gravity.CENTER);
+        barbLevelView.setTextSize(14f);
+        barbLevelView.setTypeface(Ui.bodySemiFont(this));
+        barbLevelView.setTextColor(Ui.TEXT);
+        barbLevelView.setMinWidth(dp(36));
+        stepper.addView(barbLevelView);
+        Button incBtn = stepButton("+");
+        incBtn.setOnClickListener(v -> {
+            if (barbLevel < 99) {
+                barbLevel++;
+                barbLevelView.setText(String.valueOf(barbLevel));
+                savePrefs();
+            }
+        });
+        stepper.addView(incBtn);
+        barbRow.addView(stepper);
+        pengaturan.addView(barbRow);
+
+        LinearLayout gatherRow = new LinearLayout(this);
+        gatherRow.setOrientation(LinearLayout.HORIZONTAL);
+        gatherRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams gatherRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        gatherRowLp.topMargin = dp(14);
+        TextView gatherLabel = bodyText("Jenis resource gathering", 14f, Ui.TEXT);
+        gatherRow.addView(gatherLabel, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout spinnerBox = new LinearLayout(this);
+        spinnerBox.setOrientation(LinearLayout.HORIZONTAL);
+        spinnerBox.setGravity(Gravity.CENTER_VERTICAL);
+        spinnerBox.setBackground(Ui.inputBg(this));
+        spinnerBox.setPadding(dp(12), dp(4), dp(10), dp(4));
         gatherTypeSpinner = new Spinner(this);
-        ArrayAdapter<String> gatherAdapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_item, GATHER_TYPES);
+        gatherTypeSpinner.setBackground(null);
+        ArrayAdapter<String> gatherAdapter = new ArrayAdapter<String>(
+                this, android.R.layout.simple_spinner_item, GATHER_TYPES) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView v = (TextView) super.getView(position, convertView, parent);
+                v.setTextColor(Ui.TEXT);
+                v.setTypeface(Ui.bodyFont(MainActivity.this));
+                v.setTextSize(14f);
+                return v;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView v = (TextView) super.getDropDownView(position, convertView, parent);
+                v.setTextColor(Ui.TEXT);
+                v.setTypeface(Ui.bodyFont(MainActivity.this));
+                v.setTextSize(14f);
+                v.setBackgroundColor(Ui.CARD_HIGH);
+                v.setPadding(dp(16), dp(12), dp(16), dp(12));
+                return v;
+            }
+        };
         gatherAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         gatherTypeSpinner.setAdapter(gatherAdapter);
-        root.addView(gatherTypeSpinner);
+        gatherTypeSpinner.setPopupBackgroundDrawable(new ColorDrawable(Ui.CARD_HIGH));
+        spinnerBox.addView(gatherTypeSpinner, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        TextView chevron = new TextView(this);
+        chevron.setText("▾");
+        chevron.setTextSize(12f);
+        chevron.setTextColor(Ui.TEXT_VAR);
+        spinnerBox.addView(chevron);
+        gatherRow.addView(spinnerBox);
+        pengaturan.addView(gatherRow, gatherRowLp);
+        root.addView(pengaturan);
 
         // ---- Bot ----
-        root.addView(sectionHeader("Bot"));
+        LinearLayout bot = card();
+        bot.addView(cardTitle("Bot"));
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.CENTER_HORIZONTAL);
 
         Button startBtn = new Button(this);
         startBtn.setText("Mulai Bot");
+        Ui.stylePillButton(this, startBtn, Ui.PRIMARY, Ui.ON_PRIMARY);
+        startBtn.setTextSize(15f);
+        startBtn.setPadding(dp(16), dp(14), dp(16), dp(14));
         startBtn.setOnClickListener(v -> startBot());
-        btnRow.addView(startBtn);
+        btnRow.addView(startBtn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button stopBtn = new Button(this);
         stopBtn.setText("Stop");
+        Ui.stylePillButton(this, stopBtn, Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER);
+        stopBtn.setTextSize(15f);
+        stopBtn.setPadding(dp(16), dp(14), dp(16), dp(14));
         stopBtn.setOnClickListener(v -> {
             botConnection.stopBot();
             setStatus("Bot dihentikan.");
             refreshLog();
         });
-        btnRow.addView(stopBtn);
-        root.addView(btnRow);
+        LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        stopLp.leftMargin = dp(12);
+        btnRow.addView(stopBtn, stopLp);
+        bot.addView(btnRow);
 
-        statusView = new TextView(this);
-        statusView.setText("Status: belum terhubung.");
-        statusView.setTextSize(14f);
-        statusView.setPadding(0, 16, 0, 8);
-        root.addView(statusView);
+        statusView = bodyText("Status: belum terhubung.", 14f, Ui.TEXT);
+        statusView.setPadding(0, dp(14), 0, dp(10));
+        bot.addView(statusView);
 
+        LinearLayout logPanel = new LinearLayout(this);
+        logPanel.setOrientation(LinearLayout.VERTICAL);
+        logPanel.setBackground(Ui.insetBg(this));
+        logPanel.setPadding(dp(10), dp(10), dp(10), dp(10));
+        TextView logTitle = bodyText("Log aktivitas", 12f, Ui.TEXT_VAR);
+        logTitle.setTypeface(Ui.bodySemiFont(this));
+        logTitle.setPadding(0, 0, 0, dp(6));
+        logPanel.addView(logTitle);
         logView = new TextView(this);
         logView.setTextSize(11f);
-        logView.setTypeface(Typeface.MONOSPACE);
+        logView.setTypeface(Ui.monoFont(this));
+        logView.setTextColor(Ui.TEXT_VAR);
         ScrollView logScroll = new ScrollView(this);
         logScroll.addView(logView);
-        root.addView(logScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 600));
+        logPanel.addView(logScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(220)));
+        bot.addView(logPanel);
+        root.addView(bot);
 
         ScrollView pageScroll = new ScrollView(this);
+        pageScroll.setBackgroundColor(Ui.BG);
         pageScroll.addView(root);
         setContentView(pageScroll);
 
@@ -254,13 +463,104 @@ public class MainActivity extends Activity {
         showStoredCrashReport();
     }
 
-    private TextView sectionHeader(String text) {
-        TextView header = new TextView(this);
-        header.setText(text);
-        header.setTextSize(16f);
-        header.setTypeface(Typeface.DEFAULT_BOLD);
-        header.setPadding(0, 36, 0, 8);
-        return header;
+    // ---- Stitch layout helpers ----
+
+    private int dp(int value) {
+        return Ui.dp(this, value);
+    }
+
+    private LinearLayout.LayoutParams matchWrap() {
+        return new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(Ui.cardBg(this));
+        c.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout.LayoutParams lp = matchWrap();
+        lp.topMargin = dp(12);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private TextView cardTitle(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(16f);
+        t.setTypeface(Ui.bodySemiFont(this));
+        t.setTextColor(Ui.TEXT);
+        t.setPadding(0, 0, 0, dp(12));
+        return t;
+    }
+
+    private TextView bodyText(String text, float sizeSp, int color) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(sizeSp);
+        t.setTypeface(Ui.bodyFont(this));
+        t.setTextColor(color);
+        return t;
+    }
+
+    private TextView fieldLabel(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(12f);
+        t.setTypeface(Ui.bodySemiFont(this));
+        t.setTextColor(Ui.TEXT_VAR);
+        t.setPadding(0, dp(14), 0, dp(4));
+        return t;
+    }
+
+    private EditText styledEditText(boolean mono) {
+        EditText e = new EditText(this);
+        e.setBackground(Ui.inputBg(this));
+        e.setTextColor(Ui.TEXT);
+        e.setHintTextColor(Ui.TEXT_VAR);
+        e.setTextSize(14f);
+        e.setTypeface(mono ? Ui.monoFont(this) : Ui.bodyFont(this));
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        return e;
+    }
+
+    private Button stepButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(16f);
+        b.setTextColor(Ui.TEXT);
+        b.setTypeface(Ui.bodySemiFont(this));
+        b.setAllCaps(false);
+        b.setBackground(Ui.circleBg(Ui.CARD_HIGHEST));
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
+        return b;
+    }
+
+    private View divider() {
+        View d = new View(this);
+        d.setBackgroundColor(Ui.DIVIDER);
+        d.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+        return d;
+    }
+
+    private void styleSegments() {
+        for (int i = 0; i < providerSegments.length; i++) {
+            TextView seg = providerSegments[i];
+            if (seg == null) continue;
+            if (i == providerIndex) {
+                seg.setBackground(Ui.pillBg(this, Ui.PRIMARY_CONTAINER));
+                seg.setTextColor(Ui.ON_PRIMARY_CONTAINER);
+            } else {
+                seg.setBackground(null);
+                seg.setTextColor(Ui.TEXT_VAR);
+            }
+        }
     }
 
     @Override
@@ -304,7 +604,7 @@ public class MainActivity extends Activity {
             TextView text = new TextView(this);
             text.setText(trace);
             text.setTextSize(11f);
-            text.setTypeface(Typeface.MONOSPACE);
+            text.setTypeface(Ui.monoFont(this));
             text.setPadding(40, 24, 40, 24);
             ScrollView scroll = new ScrollView(this);
             scroll.addView(text);
@@ -322,12 +622,14 @@ public class MainActivity extends Activity {
 
     private void restorePrefs() {
         String provider = prefs.getString("vision_provider", "roboflow");
+        providerIndex = 0;
         for (int i = 0; i < PROVIDER_VALUES.length; i++) {
             if (PROVIDER_VALUES[i].equals(provider)) {
-                providerSpinner.setSelection(i);
+                providerIndex = i;
                 break;
             }
         }
+        styleSegments();
         apiKeyInput.setText(prefs.getString("api_key", ""));
         geminiKeyInput.setText(prefs.getString("gemini_api_key", ""));
         civInput.setText(prefs.getString("civilization", "china"));
@@ -336,7 +638,8 @@ public class MainActivity extends Activity {
             boolean def = (Boolean) feature[2];
             featureSwitches.get(key).setChecked(prefs.getBoolean(key, def));
         }
-        barbLevelInput.setText(String.valueOf(prefs.getInt("barbarian_level", 1)));
+        barbLevel = Math.max(1, prefs.getInt("barbarian_level", 1));
+        barbLevelView.setText(String.valueOf(barbLevel));
         overlaySwitch.setChecked(prefs.getBoolean("overlay_enabled", false));
         String gather = prefs.getString("gather_resource_type", "any");
         for (int i = 0; i < GATHER_TYPES.length; i++) {
@@ -365,22 +668,11 @@ public class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
-        providerSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                savePrefs();
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
     }
 
     private String selectedProvider() {
-        int pos = providerSpinner.getSelectedItemPosition();
-        if (pos < 0 || pos >= PROVIDER_VALUES.length) return "roboflow";
-        return PROVIDER_VALUES[pos];
+        if (providerIndex < 0 || providerIndex >= PROVIDER_VALUES.length) return "roboflow";
+        return PROVIDER_VALUES[providerIndex];
     }
 
     private void savePrefs() {
@@ -393,19 +685,10 @@ public class MainActivity extends Activity {
         for (Map.Entry<String, Switch> e : featureSwitches.entrySet()) {
             editor.putBoolean(e.getKey(), e.getValue().isChecked());
         }
-        editor.putInt("barbarian_level", parseBarbLevel());
+        editor.putInt("barbarian_level", Math.max(1, barbLevel));
         Object gather = gatherTypeSpinner.getSelectedItem();
         editor.putString("gather_resource_type", gather == null ? "any" : gather.toString());
         editor.apply();
-    }
-
-    private int parseBarbLevel() {
-        try {
-            int level = Integer.parseInt(barbLevelInput.getText().toString().trim());
-            return Math.max(1, level);
-        } catch (NumberFormatException e) {
-            return 1;
-        }
     }
 
     // ---- Shizuku / bot control ----
@@ -428,6 +711,7 @@ public class MainActivity extends Activity {
                 break;
             case PERMISSION_REQUESTED:
                 shizukuStatusView.setText("Shizuku: menunggu izin…");
+                stylePill(Ui.WARNING_CONTAINER, Ui.ON_WARNING_CONTAINER, Ui.WARNING);
                 setStatus("Menunggu izin Shizuku…");
                 break;
             case CONNECTING:
@@ -435,6 +719,7 @@ public class MainActivity extends Activity {
                 break;
             case ERROR:
                 shizukuStatusView.setText("Shizuku: error");
+                stylePill(Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER, Ui.ERROR);
                 setStatus("Gagal menghubungi Shizuku: " + botConnection.getLastErrorMessage());
                 break;
         }

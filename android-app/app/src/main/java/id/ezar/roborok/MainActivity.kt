@@ -4,15 +4,18 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
-import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -25,7 +28,6 @@ import android.widget.TextView
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import org.json.JSONException
-import org.json.JSONObject
 
 class MainActivity : Activity() {
 
@@ -38,11 +40,9 @@ class MainActivity : Activity() {
         private val GATHER_TYPES = arrayOf("any", "food", "wood", "stone", "gold")
 
         // Vision providers from the Go core's GlobalConfig (vision_provider):
-        // display labels next to the config values they map to.
+        // short segment labels next to the config values they map to.
         private val PROVIDER_VALUES = arrayOf("roboflow", "gemini", "hybrid")
-        private val PROVIDER_LABELS = arrayOf(
-            "Roboflow", "Gemini (AI)", "Hybrid (Roboflow + Gemini)"
-        )
+        private val PROVIDER_SEGMENT_LABELS = arrayOf("Roboflow", "Gemini", "Hybrid")
         private val FEATURES = listOf(
             Feature("claim_quests", "Klaim quest", true),
             Feature("claim_only_main_quest", "Hanya quest utama", false),
@@ -57,13 +57,17 @@ class MainActivity : Activity() {
     }
 
     private lateinit var prefs: SharedPreferences
-    private lateinit var providerSpinner: Spinner
+    private var providerIndex = 0
+    private val providerSegments = arrayOfNulls<TextView>(PROVIDER_VALUES.size)
     private lateinit var apiKeyInput: EditText
     private lateinit var geminiKeyInput: EditText
     private lateinit var civInput: EditText
-    private lateinit var barbLevelInput: EditText
+    private var barbLevel = 1
+    private lateinit var barbLevelView: TextView
     private lateinit var gatherTypeSpinner: Spinner
     private val featureSwitches = LinkedHashMap<String, Switch>()
+    private lateinit var pillView: LinearLayout
+    private var pillDotBg: GradientDrawable? = null
     private lateinit var shizukuStatusView: TextView
     private lateinit var overlayStatusView: TextView
     private lateinit var overlaySwitch: Switch
@@ -89,163 +93,378 @@ class MainActivity : Activity() {
 
     private fun renderConnectionState() {
         when (botConnection.state) {
-            BotConnection.State.READY ->
+            BotConnection.State.READY -> {
                 shizukuStatusView.text = "Shizuku: terhubung"
-            BotConnection.State.NO_BINDER ->
+                stylePill(Ui.SUCCESS_CONTAINER, Ui.ON_SUCCESS_CONTAINER, Ui.SUCCESS)
+            }
+            BotConnection.State.NO_BINDER -> {
                 shizukuStatusView.text = "Shizuku: belum aktif"
-            BotConnection.State.BINDER_NO_PERMISSION ->
+                stylePill(Ui.CARD_HIGHEST, Ui.TEXT_VAR, Ui.ERROR)
+            }
+            BotConnection.State.BINDER_NO_PERMISSION -> {
                 shizukuStatusView.text = if (botConnection.isPermissionDenied) {
                     "Shizuku: izin ditolak"
                 } else {
                     "Shizuku: aktif — tekan Hubungkan Shizuku"
                 }
+                stylePill(Ui.WARNING_CONTAINER, Ui.ON_WARNING_CONTAINER, Ui.WARNING)
+            }
         }
+    }
+
+    private fun stylePill(bg: Int, textColor: Int, dotColor: Int) {
+        if (!::pillView.isInitialized) return
+        pillView.background = Ui.pillBg(this, bg)
+        shizukuStatusView.setTextColor(textColor)
+        pillDotBg?.setColor(dotColor)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
 
+        window.statusBarColor = Ui.BG
+        window.navigationBarColor = Ui.BG
+        val decor = window.decorView
+        decor.systemUiVisibility = decor.systemUiVisibility and
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and
+            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 48, 40, 32)
+            setPadding(dp(16), dp(16), dp(16), dp(24))
+            setBackgroundColor(Ui.BG)
         }
 
-        root.addView(TextView(this).apply {
-            text = "RoboRok — Rise of Kingdoms Bot"
+        // ---- Header: icon tile + title + Shizuku status pill ----
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(this).apply {
+            text = "R"
+            gravity = Gravity.CENTER
             textSize = 20f
-            typeface = Typeface.DEFAULT_BOLD
-        })
+            typeface = Ui.headingFont(this@MainActivity)
+            setTextColor(Ui.ON_PRIMARY_CONTAINER)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(Ui.PRIMARY_CONTAINER)
+                cornerRadius = dp(12).toFloat()
+            }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        header.addView(TextView(this).apply {
+            text = "RoboRok"
+            textSize = 24f
+            typeface = Ui.headingFont(this@MainActivity)
+            setTextColor(Ui.TEXT)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(10) })
+        header.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
-        // ---- Koneksi ----
-        root.addView(sectionHeader("Koneksi"))
-        root.addView(TextView(this).apply {
-            text = "Butuh: aplikasi Shizuku terpasang & aktif, lalu izin diberikan ke RoboRok."
-            textSize = 13f
-        })
+        pillView = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = Ui.pillBg(this@MainActivity, Ui.CARD_HIGHEST)
+        }
+        pillDotBg = Ui.circleBg(Ui.ERROR)
+        pillView.addView(View(this).apply {
+            background = pillDotBg
+        }, LinearLayout.LayoutParams(dp(8), dp(8)))
         shizukuStatusView = TextView(this).apply {
             text = "Shizuku: belum terhubung"
-            textSize = 14f
+            textSize = 12f
+            typeface = Ui.bodySemiFont(this@MainActivity)
+            setTextColor(Ui.TEXT_VAR)
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
         }
-        root.addView(shizukuStatusView)
-        root.addView(Button(this).apply {
-            text = "Hubungkan Shizuku"
-            setOnClickListener { connectShizuku() }
-        })
+        pillView.addView(shizukuStatusView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(6) })
+        header.addView(pillView)
+        root.addView(header)
 
-        overlayStatusView = TextView(this).apply {
-            text = "Overlay: nonaktif"
+        // ---- Koneksi ----
+        val koneksi = card()
+        koneksi.addView(cardTitle("Koneksi"))
+        koneksi.addView(bodyText(
+            "Butuh: aplikasi Shizuku terpasang & aktif, lalu izin diberikan ke RoboRok.",
+            13f, Ui.TEXT_VAR
+        ).apply { setPadding(0, 0, 0, dp(12)) })
+
+        koneksi.addView(Button(this).apply {
+            text = "Hubungkan Shizuku"
+            Ui.stylePillButton(this@MainActivity, this, Ui.PRIMARY_CONTAINER, Ui.ON_PRIMARY_CONTAINER)
             textSize = 14f
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setOnClickListener { connectShizuku() }
+        }, matchWrap())
+
+        val overlayRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(overlayStatusView)
-        overlaySwitch = Switch(this).apply {
-            text = "Ikon mengambang (overlay)"
-            textSize = 14f
+        overlayRow.addView(
+            bodyText("Ikon mengambang (overlay)", 14f, Ui.TEXT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        overlaySwitch = Switch(this).apply { Ui.styleSwitch(this) }
+        overlayRow.addView(overlaySwitch)
+        koneksi.addView(overlayRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(14) })
+
+        overlayStatusView = bodyText("Overlay: nonaktif", 12f, Ui.TEXT_VAR).apply {
+            setPadding(0, dp(4), 0, 0)
         }
-        root.addView(overlaySwitch)
+        koneksi.addView(overlayStatusView)
+        root.addView(koneksi)
 
         // ---- Vision ----
-        root.addView(sectionHeader("Vision"))
-        root.addView(TextView(this).apply {
-            text = "Provider deteksi (vision_provider)"
-            textSize = 13f
-        })
-        providerSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity, android.R.layout.simple_spinner_item, PROVIDER_LABELS
-            ).apply {
-                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            }
+        val vision = card()
+        vision.addView(cardTitle("Vision"))
+
+        val segTrack = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = Ui.segmentTrackBg(this@MainActivity)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
-        root.addView(providerSpinner)
-        apiKeyInput = EditText(this).apply {
+        for (i in PROVIDER_SEGMENT_LABELS.indices) {
+            val seg = TextView(this).apply {
+                text = PROVIDER_SEGMENT_LABELS[i]
+                gravity = Gravity.CENTER
+                textSize = 12f
+                typeface = Ui.bodySemiFont(this@MainActivity)
+                setPadding(0, dp(8), 0, dp(8))
+                setOnClickListener {
+                    providerIndex = i
+                    styleSegments()
+                    savePrefs()
+                }
+            }
+            providerSegments[i] = seg
+            segTrack.addView(seg, LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        vision.addView(segTrack)
+        styleSegments()
+
+        vision.addView(fieldLabel("Roboflow API key"))
+        apiKeyInput = styledEditText(true).apply {
             hint = "Roboflow API key"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        root.addView(apiKeyInput)
-        geminiKeyInput = EditText(this).apply {
+        vision.addView(apiKeyInput)
+
+        vision.addView(fieldLabel("Gemini API key"))
+        geminiKeyInput = styledEditText(true).apply {
             hint = "Gemini API key (gratis dari Google AI Studio)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        root.addView(geminiKeyInput)
-        civInput = EditText(this).apply {
+        vision.addView(geminiKeyInput)
+
+        vision.addView(fieldLabel("Peradaban"))
+        civInput = styledEditText(false).apply {
             hint = "Peradaban (cth: china)"
             inputType = InputType.TYPE_CLASS_TEXT
         }
-        root.addView(civInput)
+        vision.addView(civInput)
+        root.addView(vision)
 
         // ---- Fitur ----
-        root.addView(sectionHeader("Fitur"))
+        val fitur = card()
+        fitur.addView(cardTitle("Fitur"))
+        var firstRow = true
         for (feature in FEATURES) {
-            val sw = Switch(this).apply {
-                text = "${feature.label}  (${feature.key})"
-                textSize = 14f
+            if (!firstRow) fitur.addView(divider())
+            firstRow = false
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, dp(8))
             }
+            row.addView(
+                bodyText(feature.label, 14f, Ui.TEXT),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            val sw = Switch(this).apply { Ui.styleSwitch(this) }
             featureSwitches[feature.key] = sw
-            root.addView(sw)
+            row.addView(sw)
+            fitur.addView(row)
         }
+        root.addView(fitur)
 
         // ---- Pengaturan ----
-        root.addView(sectionHeader("Pengaturan"))
-        root.addView(TextView(this).apply {
-            text = "Level barbarian (barbarian_level)"
-            textSize = 13f
-        })
-        barbLevelInput = EditText(this).apply {
-            hint = "1"
-            inputType = InputType.TYPE_CLASS_NUMBER
+        val pengaturan = card()
+        pengaturan.addView(cardTitle("Pengaturan"))
+
+        val barbRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(barbLevelInput)
-        root.addView(TextView(this).apply {
-            text = "Jenis resource gathering (gather_resource_type)"
-            textSize = 13f
+        barbRow.addView(
+            bodyText("Level barbarian", 14f, Ui.TEXT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val stepper = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.inputBg(this@MainActivity)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        stepper.addView(stepButton("−").apply {
+            setOnClickListener {
+                if (barbLevel > 1) {
+                    barbLevel--
+                    barbLevelView.text = barbLevel.toString()
+                    savePrefs()
+                }
+            }
         })
+        barbLevelView = TextView(this).apply {
+            text = "1"
+            gravity = Gravity.CENTER
+            textSize = 14f
+            typeface = Ui.bodySemiFont(this@MainActivity)
+            setTextColor(Ui.TEXT)
+            minWidth = dp(36)
+        }
+        stepper.addView(barbLevelView)
+        stepper.addView(stepButton("+").apply {
+            setOnClickListener {
+                if (barbLevel < 99) {
+                    barbLevel++
+                    barbLevelView.text = barbLevel.toString()
+                    savePrefs()
+                }
+            }
+        })
+        barbRow.addView(stepper)
+        pengaturan.addView(barbRow)
+
+        val gatherRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        gatherRow.addView(
+            bodyText("Jenis resource gathering", 14f, Ui.TEXT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val spinnerBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.inputBg(this@MainActivity)
+            setPadding(dp(12), dp(4), dp(10), dp(4))
+        }
         gatherTypeSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
+            background = null
+            adapter = object : ArrayAdapter<String>(
                 this@MainActivity, android.R.layout.simple_spinner_item, GATHER_TYPES
-            ).apply {
+            ) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                    val v = super.getView(position, convertView, parent) as TextView
+                    v.setTextColor(Ui.TEXT)
+                    v.typeface = Ui.bodyFont(this@MainActivity)
+                    v.textSize = 14f
+                    return v
+                }
+
+                override fun getDropDownView(
+                    position: Int, convertView: View?, parent: ViewGroup
+                ): View {
+                    val v = super.getDropDownView(position, convertView, parent) as TextView
+                    v.setTextColor(Ui.TEXT)
+                    v.typeface = Ui.bodyFont(this@MainActivity)
+                    v.textSize = 14f
+                    v.setBackgroundColor(Ui.CARD_HIGH)
+                    v.setPadding(dp(16), dp(12), dp(16), dp(12))
+                    return v
+                }
+            }.apply {
                 setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             }
+            setPopupBackgroundDrawable(ColorDrawable(Ui.CARD_HIGH))
         }
-        root.addView(gatherTypeSpinner)
+        spinnerBox.addView(gatherTypeSpinner, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        spinnerBox.addView(TextView(this).apply {
+            text = "▾"
+            textSize = 12f
+            setTextColor(Ui.TEXT_VAR)
+        })
+        gatherRow.addView(spinnerBox)
+        pengaturan.addView(gatherRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(14) })
+        root.addView(pengaturan)
 
         // ---- Bot ----
-        root.addView(sectionHeader("Bot"))
+        val bot = card()
+        bot.addView(cardTitle("Bot"))
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_HORIZONTAL
         }
         btnRow.addView(Button(this).apply {
             text = "Mulai Bot"
+            Ui.stylePillButton(this@MainActivity, this, Ui.PRIMARY, Ui.ON_PRIMARY)
+            textSize = 15f
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener { startBot() }
-        })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         btnRow.addView(Button(this).apply {
             text = "Stop"
+            Ui.stylePillButton(this@MainActivity, this, Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER)
+            textSize = 15f
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 botConnection.stopBot()
                 setStatus("Bot dihentikan.")
                 refreshLog()
             }
-        })
-        root.addView(btnRow)
+        }, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = dp(12) })
+        bot.addView(btnRow)
 
-        statusView = TextView(this).apply {
-            text = "Status: belum terhubung."
-            textSize = 14f
-            setPadding(0, 16, 0, 8)
+        statusView = bodyText("Status: belum terhubung.", 14f, Ui.TEXT).apply {
+            setPadding(0, dp(14), 0, dp(10))
         }
-        root.addView(statusView)
+        bot.addView(statusView)
 
+        val logPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.insetBg(this@MainActivity)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        logPanel.addView(bodyText("Log aktivitas", 12f, Ui.TEXT_VAR).apply {
+            typeface = Ui.bodySemiFont(this@MainActivity)
+            setPadding(0, 0, 0, dp(6))
+        })
         logView = TextView(this).apply {
             textSize = 11f
-            typeface = Typeface.MONOSPACE
+            typeface = Ui.monoFont(this@MainActivity)
+            setTextColor(Ui.TEXT_VAR)
         }
-        root.addView(
+        logPanel.addView(
             ScrollView(this).apply { addView(logView) },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 600)
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
         )
+        bot.addView(logPanel)
+        root.addView(bot)
 
-        setContentView(ScrollView(this).apply { addView(root) })
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(Ui.BG)
+            addView(root)
+        })
 
         restorePrefs()
         attachSaveListeners()
@@ -255,11 +474,86 @@ class MainActivity : Activity() {
         showStoredCrashReport()
     }
 
-    private fun sectionHeader(text: String): TextView = TextView(this).apply {
+    // ---- Stitch layout helpers ----
+
+    private fun dp(value: Int): Int = Ui.dp(this, value)
+
+    private fun matchWrap(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    )
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = Ui.cardBg(this@MainActivity)
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        layoutParams = matchWrap().apply { topMargin = dp(12) }
+    }
+
+    private fun cardTitle(text: String): TextView = TextView(this).apply {
         this.text = text
         textSize = 16f
-        typeface = Typeface.DEFAULT_BOLD
-        setPadding(0, 36, 0, 8)
+        typeface = Ui.bodySemiFont(this@MainActivity)
+        setTextColor(Ui.TEXT)
+        setPadding(0, 0, 0, dp(12))
+    }
+
+    private fun bodyText(text: String, sizeSp: Float, color: Int): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = sizeSp
+            typeface = Ui.bodyFont(this@MainActivity)
+            setTextColor(color)
+        }
+
+    private fun fieldLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 12f
+        typeface = Ui.bodySemiFont(this@MainActivity)
+        setTextColor(Ui.TEXT_VAR)
+        setPadding(0, dp(14), 0, dp(4))
+    }
+
+    private fun styledEditText(mono: Boolean): EditText = EditText(this).apply {
+        background = Ui.inputBg(this@MainActivity)
+        setTextColor(Ui.TEXT)
+        setHintTextColor(Ui.TEXT_VAR)
+        textSize = 14f
+        typeface = if (mono) Ui.monoFont(this@MainActivity) else Ui.bodyFont(this@MainActivity)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+    }
+
+    private fun stepButton(text: String): Button = Button(this).apply {
+        this.text = text
+        textSize = 16f
+        setTextColor(Ui.TEXT)
+        typeface = Ui.bodySemiFont(this@MainActivity)
+        isAllCaps = false
+        background = Ui.circleBg(Ui.CARD_HIGHEST)
+        setPadding(0, 0, 0, 0)
+        minWidth = 0
+        minimumWidth = 0
+        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+    }
+
+    private fun divider(): View = View(this).apply {
+        setBackgroundColor(Ui.DIVIDER)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, maxOf(1, dp(1))
+        )
+    }
+
+    private fun styleSegments() {
+        for (i in providerSegments.indices) {
+            val seg = providerSegments[i] ?: continue
+            if (i == providerIndex) {
+                seg.background = Ui.pillBg(this, Ui.PRIMARY_CONTAINER)
+                seg.setTextColor(Ui.ON_PRIMARY_CONTAINER)
+            } else {
+                seg.background = null
+                seg.setTextColor(Ui.TEXT_VAR)
+            }
+        }
     }
 
     override fun onResume() {
@@ -299,7 +593,7 @@ class MainActivity : Activity() {
             val text = TextView(this).apply {
                 this.text = trace
                 textSize = 11f
-                typeface = Typeface.MONOSPACE
+                typeface = Ui.monoFont(this@MainActivity)
                 setPadding(40, 24, 40, 24)
             }
             AlertDialog.Builder(this)
@@ -316,8 +610,8 @@ class MainActivity : Activity() {
 
     private fun restorePrefs() {
         val provider = prefs.getString("vision_provider", "roboflow")
-        val providerIdx = PROVIDER_VALUES.indexOf(provider)
-        if (providerIdx >= 0) providerSpinner.setSelection(providerIdx)
+        providerIndex = PROVIDER_VALUES.indexOf(provider).coerceAtLeast(0)
+        styleSegments()
         apiKeyInput.setText(prefs.getString("api_key", ""))
         geminiKeyInput.setText(prefs.getString("gemini_api_key", ""))
         civInput.setText(prefs.getString("civilization", "china"))
@@ -325,7 +619,8 @@ class MainActivity : Activity() {
             featureSwitches[feature.key]?.isChecked =
                 prefs.getBoolean(feature.key, feature.default)
         }
-        barbLevelInput.setText(prefs.getInt("barbarian_level", 1).toString())
+        barbLevel = maxOf(1, prefs.getInt("barbarian_level", 1))
+        barbLevelView.text = barbLevel.toString()
         overlaySwitch.isChecked = prefs.getBoolean("overlay_enabled", false)
         val gather = prefs.getString("gather_resource_type", "any")
         val idx = GATHER_TYPES.indexOf(gather)
@@ -346,19 +641,11 @@ class MainActivity : Activity() {
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                savePrefs()
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
     }
 
-    private fun selectedProvider(): String {
-        val pos = providerSpinner.selectedItemPosition
-        return if (pos in PROVIDER_VALUES.indices) PROVIDER_VALUES[pos] else "roboflow"
-    }
+    private fun selectedProvider(): String =
+        if (providerIndex in PROVIDER_VALUES.indices) PROVIDER_VALUES[providerIndex]
+        else "roboflow"
 
     private fun savePrefs() {
         val civ = civInput.text.toString().trim()
@@ -370,7 +657,7 @@ class MainActivity : Activity() {
             for ((key, sw) in featureSwitches) {
                 putBoolean(key, sw.isChecked)
             }
-            putInt("barbarian_level", parseBarbLevel())
+            putInt("barbarian_level", maxOf(1, barbLevel))
             putString(
                 "gather_resource_type",
                 gatherTypeSpinner.selectedItem?.toString() ?: "any"
@@ -378,9 +665,6 @@ class MainActivity : Activity() {
             apply()
         }
     }
-
-    private fun parseBarbLevel(): Int =
-        barbLevelInput.text.toString().trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
 
     // ---- Shizuku / bot control ----
 
@@ -400,12 +684,14 @@ class MainActivity : Activity() {
                 setStatus("Shizuku belum aktif. Buka aplikasi Shizuku dan aktifkan dulu (wireless debugging / ADB), lalu coba lagi.")
             BotConnection.ConnectResult.PERMISSION_REQUESTED -> {
                 shizukuStatusView.text = "Shizuku: menunggu izin…"
+                stylePill(Ui.WARNING_CONTAINER, Ui.ON_WARNING_CONTAINER, Ui.WARNING)
                 setStatus("Menunggu izin Shizuku…")
             }
             BotConnection.ConnectResult.CONNECTING ->
                 setStatus("Menghubungkan ke proses Shizuku…")
             BotConnection.ConnectResult.ERROR -> {
                 shizukuStatusView.text = "Shizuku: error"
+                stylePill(Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER, Ui.ERROR)
                 setStatus("Gagal menghubungi Shizuku: " + botConnection.lastErrorMessage)
             }
         }

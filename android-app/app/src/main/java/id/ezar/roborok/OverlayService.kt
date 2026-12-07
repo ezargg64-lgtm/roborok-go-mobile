@@ -8,9 +8,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -64,6 +62,7 @@ class OverlayService : Service() {
 
     private lateinit var panelView: LinearLayout
     private lateinit var panelParams: WindowManager.LayoutParams
+    private var panelStatusDotBg: GradientDrawable? = null
     private lateinit var panelStatusView: TextView
     private lateinit var panelLogView: TextView
     private lateinit var panelLogScroll: ScrollView
@@ -180,15 +179,15 @@ class OverlayService : Service() {
         iconSizePx = dp(56)
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(0xFF3949AB.toInt())
-            setStroke(dp(2), 0xFF9FA8DA.toInt())
+            setColor(Ui.PRIMARY_CONTAINER)
+            setStroke(dp(1), Ui.PRIMARY)
         }
 
         iconView = TextView(this).apply {
             text = "R"
             textSize = 24f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            typeface = Ui.headingFont(this@OverlayService)
+            setTextColor(Ui.ON_PRIMARY_CONTAINER)
             gravity = Gravity.CENTER
             background = bg
             alpha = IDLE_ALPHA
@@ -212,13 +211,14 @@ class OverlayService : Service() {
     private fun buildPanel() {
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(16).toFloat()
-            setColor(0xE6212121.toInt())
+            cornerRadius = dp(20).toFloat()
+            setColor(0xF2141A20.toInt())
+            setStroke(dp(1), Ui.OUTLINE_VAR)
         }
 
         panelView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(12))
+            setPadding(dp(16), dp(14), dp(16), dp(16))
             background = bg
             visibility = View.GONE
         }
@@ -229,36 +229,57 @@ class OverlayService : Service() {
         }
         header.addView(TextView(this).apply {
             text = "RoboRok"
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            textSize = 16f
+            typeface = Ui.headingFont(this@OverlayService)
+            setTextColor(Ui.TEXT)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(smallButton("✕").apply {
+        header.addView(Button(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTextColor(Ui.TEXT)
+            isAllCaps = false
+            background = Ui.circleBg(Ui.CARD_HIGHEST)
+            setPadding(0, 0, 0, 0)
+            minWidth = 0
+            minimumWidth = 0
             setOnClickListener { setPanelVisible(false) }
-        })
+        }, LinearLayout.LayoutParams(dp(30), dp(30)))
         panelView.addView(header)
 
-        panelStatusView = TextView(this).apply {
-            textSize = 12f
-            setTextColor(0xFFB0BEC5.toInt())
-            setPadding(0, dp(4), 0, dp(6))
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(12))
         }
-        panelView.addView(panelStatusView)
+        panelStatusDotBg = Ui.circleBg(Ui.ERROR)
+        statusRow.addView(View(this).apply {
+            background = panelStatusDotBg
+        }, LinearLayout.LayoutParams(dp(10), dp(10)))
+        panelStatusView = TextView(this).apply {
+            textSize = 13f
+            typeface = Ui.bodyFont(this@OverlayService)
+            setTextColor(Ui.TEXT_VAR)
+        }
+        statusRow.addView(panelStatusView, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = dp(8) })
+        panelView.addView(statusRow)
 
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        panelConnectBtn = smallButton("HUBUNGKAN").apply {
+        panelConnectBtn = pillButton("HUBUNGKAN", Ui.PRIMARY, Ui.ON_PRIMARY).apply {
             setOnClickListener { connectFromPanel() }
         }
-        btnRow.addView(panelConnectBtn)
-        panelStartBtn = smallButton("Mulai").apply {
+        btnRow.addView(panelConnectBtn, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        panelStartBtn = pillButton("Mulai", Ui.PRIMARY_CONTAINER, Ui.ON_PRIMARY_CONTAINER).apply {
             setOnClickListener { startBotFromPanel() }
         }
-        btnRow.addView(panelStartBtn)
-        panelStopBtn = smallButton("Stop").apply {
+        btnRow.addView(panelStartBtn, rowButtonLp())
+        panelStopBtn = pillButton("Stop", Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER).apply {
             setOnClickListener { stopBotFromPanel() }
         }
-        btnRow.addView(panelStopBtn)
-        btnRow.addView(smallButton("Buka Aplikasi").apply {
+        btnRow.addView(panelStopBtn, rowButtonLp())
+        btnRow.addView(pillButton("Buka Aplikasi", Ui.CARD_HIGHEST, Ui.TEXT).apply {
             setOnClickListener {
                 startActivity(
                     Intent(this@OverlayService, MainActivity::class.java)
@@ -266,20 +287,25 @@ class OverlayService : Service() {
                 )
                 setPanelVisible(false)
             }
-        })
+        }, rowButtonLp())
         panelView.addView(btnRow)
 
+        val logPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.insetBg(this@OverlayService)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
         panelLogView = TextView(this).apply {
             textSize = 10f
-            typeface = Typeface.MONOSPACE
-            setTextColor(0xFFCFD8DC.toInt())
-            setPadding(0, dp(6), 0, 0)
+            typeface = Ui.monoFont(this@OverlayService)
+            setTextColor(Ui.TEXT_VAR)
         }
         panelLogScroll = ScrollView(this).apply { addView(panelLogView) }
-        panelView.addView(
-            panelLogScroll,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(150))
-        )
+        logPanel.addView(panelLogScroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        panelView.addView(logPanel, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(150)
+        ).apply { topMargin = dp(12) })
 
         val panelWidth = minOf(dp(320), resources.displayMetrics.widthPixels - dp(24))
         panelParams = WindowManager.LayoutParams(
@@ -294,10 +320,18 @@ class OverlayService : Service() {
         }
     }
 
-    private fun smallButton(text: String): Button = Button(this).apply {
+    private fun rowButtonLp(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = dp(6) }
+
+    private fun pillButton(text: String, fill: Int, textColor: Int): Button = Button(this).apply {
         this.text = text
         textSize = 12f
-        setPadding(dp(6), 0, dp(6), 0)
+        Ui.stylePillButton(this@OverlayService, this, fill, textColor)
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        minWidth = 0
+        minimumWidth = 0
     }
 
     // ---- Icon drag / tap ----
@@ -445,10 +479,21 @@ class OverlayService : Service() {
         if (!::panelStatusView.isInitialized || !::botConnection.isInitialized) return
         val state = botConnection.state
         val ready = state == BotConnection.State.READY
+        panelStatusDotBg?.setColor(
+            when (state) {
+                BotConnection.State.READY -> Ui.SUCCESS
+                BotConnection.State.BINDER_NO_PERMISSION -> Ui.WARNING
+                else -> Ui.ERROR
+            }
+        )
         // HUBUNGKAN only while unconnected; Mulai/Stop only once READY.
         panelConnectBtn.visibility = if (ready) View.GONE else View.VISIBLE
         panelStartBtn.visibility = if (ready) View.VISIBLE else View.GONE
         panelStopBtn.visibility = if (ready) View.VISIBLE else View.GONE
+        // When HUBUNGKAN hides, Mulai becomes the first button in the row.
+        (panelStartBtn.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.leftMargin = if (ready) 0 else dp(6)
+        }
         if (!ready) {
             panelStatusView.text = when (state) {
                 BotConnection.State.NO_BINDER ->

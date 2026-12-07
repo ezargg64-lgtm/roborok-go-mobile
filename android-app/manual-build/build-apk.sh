@@ -4,8 +4,8 @@
 # Usage: bash build-apk.sh [versionCode] [versionName]
 set -euo pipefail
 
-VERSION_CODE="${1:-9}"
-VERSION_NAME="${2:-0.5.4}"
+VERSION_CODE="${1:-10}"
+VERSION_NAME="${2:-0.6.0}"
 
 export JAVA_HOME="$HOME/.local/jdk"
 export PATH="$JAVA_HOME/bin:$HOME/.local/go/bin:$PATH"
@@ -79,6 +79,7 @@ javac -encoding UTF-8 -source 11 -target 11 \
   "$REPO/android-app/manual-src/id/ezar/roborok/BotConfig.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/BotConnection.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/OverlayService.java" \
+  "$REPO/android-app/manual-src/id/ezar/roborok/Ui.java" \
   "$WORK/gen/id/ezar/roborok/IRoborokService.java"
 
 echo "== 6. d8 =="
@@ -99,6 +100,10 @@ cp dex/classes.dex .
 mkdir -p lib/arm64-v8a
 cp "$REPO/android-app/app/src/main/jniLibs/arm64-v8a/libroborok.so" lib/arm64-v8a/
 zip -q -0 -X base.apk classes.dex lib/arm64-v8a/libroborok.so
+# Bundled fonts for the Stitch UI (assets/fonts/*.ttf, read via AssetManager).
+mkdir -p assets/fonts
+cp "$REPO/android-app/app/src/main/assets/fonts/"*.ttf assets/fonts/
+zip -q -X base.apk assets/fonts/*.ttf
 "$BT/zipalign" -f -p 4 base.apk aligned.apk
 if [ ! -f "$KEYSTORE" ]; then
   mkdir -p "$(dirname "$KEYSTORE")"

@@ -17,8 +17,8 @@
       "collect_resources": true,
       "farm_barbarians": false,
       "gather_resources": false,
-      "produce_materials": false,
-      "buy_mystery_merchant": false,
+      "produce_materials": true,
+      "buy_mystery_merchant": true,
       "enable_captcha_guard": true
     }
   },

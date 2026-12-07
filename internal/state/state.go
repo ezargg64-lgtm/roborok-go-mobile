@@ -13,6 +13,7 @@ type BuildingPositions struct {
 	LumberMill struct{ X, Y int } `json:"lumber_mill"`
 	Goldmine   struct{ X, Y int } `json:"goldmine"`
 	Hospital   struct{ X, Y int } `json:"hospital"`
+	Blacksmith struct{ X, Y int } `json:"blacksmith"`
 }
 
 // BuildOrder tracks both completed and upcoming build tasks

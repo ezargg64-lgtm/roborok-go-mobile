@@ -9,18 +9,14 @@ import (
 	"time"
 )
 
-// selectTargetAndMarch taps an already-selected map target's action button
-// and confirms the march. It is shared by the gathering and barbarian tasks.
+// selectTargetAndMarch confirms the march for an already-selected map
+// target. It is shared by the gathering and barbarian tasks.
 //
 // In Rise of Kingdoms, tapping a map target opens a popup with an action
-// button (Gather / Attack); confirming it opens the troop panel whose final
-// step is the March button, which the gameplay model detects as
-// "march_button" (the same pattern ManageScouts uses).
-//
-// TODO(detection): the gameplay model has no class for the popup's Gather /
-// Attack button itself, so this helper can only proceed when the march
-// button is already reachable. Once a gather/attack button class exists,
-// tap it between the target tap and the march confirmation below.
+// button (Gather / Attack) — callers tap that button first via template
+// matching (resource_gather_button / attack_button). Confirming opens the
+// troop panel whose final step is the March button, which the gameplay
+// model detects as "march_button" (the same pattern ManageScouts uses).
 func selectTargetAndMarch(deviceID, adbPath string) bool {
 	// Give the target popup a moment to appear
 	time.Sleep(1 * time.Second)
@@ -74,14 +70,15 @@ func selectTargetAndMarch(deviceID, adbPath string) bool {
 // the farm-resources state machine in GabrielAgrela/OSROKBOT. The source
 // bots pick the scarcest resource from OCR'd amounts and drive the map
 // search panel (magnifier -> resource tab -> level +/- -> search). The
-// gameplay model has no classes for the search panel or for OCR amounts, so
-// this port works with the nodes the model can already see on the map
-// ("resource_node", "goldmine"); config.GatherResourceType is honoured for
-// gold (the "goldmine" class) and otherwise the first visible node is used.
+// gameplay model has no classes for OCR amounts, so this port works with
+// the nodes the model can already see on the map ("resource_node",
+// "goldmine"); config.GatherResourceType is honoured for gold (the
+// "goldmine" class) and otherwise the first visible node is used. The
+// popup Gather button is covered by template matching.
 //
-// TODO(detection): train classes for the map search button, the resource
-// search tabs and the search/level buttons to restore the source flow's
-// resource-type and node-level selection.
+// TODO(detection): drive the map search panel with the harvested
+// templates (as FarmBarbarians now does) to restore the source flow's
+// resource-type and node-level selection for all resource types.
 func GatherResources(
 	deviceID string,
 	gameView string,
@@ -121,6 +118,11 @@ func GatherResources(
 		log.Printf("Error tapping resource node: %v", err)
 		return false
 	}
+
+	// The popup's Gather button is template-matched (the gameplay model
+	// has no class for it); if it is not found, the shared march dispatch
+	// below still gets its chance via the march button.
+	tapTemplate(deviceID, adbPath, "resource_gather_button")
 
 	if !selectTargetAndMarch(deviceID, adbPath) {
 		log.Println("Failed to dispatch gathering march")

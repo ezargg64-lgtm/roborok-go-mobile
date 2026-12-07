@@ -153,6 +153,12 @@ func UpdateMainBuildingPosition(buildingType string, x, y int, instanceState *st
 			instanceState.BuildingPositions.Hospital.Y = y
 			log.Printf("Set main hospital position to (%d, %d)", x, y)
 		}
+	case "blacksmith":
+		if instanceState.BuildingPositions.Blacksmith.X == 0 && instanceState.BuildingPositions.Blacksmith.Y == 0 {
+			instanceState.BuildingPositions.Blacksmith.X = x
+			instanceState.BuildingPositions.Blacksmith.Y = y
+			log.Printf("Set main blacksmith position to (%d, %d)", x, y)
+		}
 	}
 }
 
@@ -174,6 +180,9 @@ func GetMainBuildingPosition(buildingType string, instanceState *state.InstanceS
 	case "hospital":
 		return instanceState.BuildingPositions.Hospital.X, instanceState.BuildingPositions.Hospital.Y,
 			instanceState.BuildingPositions.Hospital.X != 0 || instanceState.BuildingPositions.Hospital.Y != 0
+	case "blacksmith":
+		return instanceState.BuildingPositions.Blacksmith.X, instanceState.BuildingPositions.Blacksmith.Y,
+			instanceState.BuildingPositions.Blacksmith.X != 0 || instanceState.BuildingPositions.Blacksmith.Y != 0
 	}
 	return 0, 0, false
 }

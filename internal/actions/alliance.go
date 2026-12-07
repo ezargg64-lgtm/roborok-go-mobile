@@ -112,15 +112,163 @@ func ProvideAllianceHelp(
 	return true
 }
 
-// ClaimAllianceGifts is intentionally not implemented yet.
+// The remaining sections of tasks/Alliance.py (ndhao164/Rise-of-Kingdoms-Bot)
+// — GIFTS and TECHNOLOGY — navigate the alliance menu with fixed
+// coordinates and template-matched buttons. The coordinates below are the
+// source's, in its 1280x720 space, scaled to the actual screen by the
+// helpers in template_helpers.go. The flows assume the city home GUI (with
+// its bottom menu) is showing, as in the source.
+
+// allianceButtonPos is the alliance button on the city home GUI.
+var allianceButtonPos = [2]int{1030, 670}
+
+// openAllianceMenu taps the alliance button on the home GUI.
+func openAllianceMenu(deviceID, adbPath string, scrW, scrH int) bool {
+	if !tapScaled(deviceID, adbPath, scrW, scrH, allianceButtonPos[0], allianceButtonPos[1]) {
+		return false
+	}
+	time.Sleep(3 * time.Second)
+	return true
+}
+
+// closeAllianceMenu leaves the alliance screens with the back key.
+func closeAllianceMenu(deviceID, adbPath string) {
+	if err := utils.PressKey(deviceID, adbPath, "4"); err != nil {
+		log.Printf("Error leaving alliance menu: %v", err)
+	}
+	time.Sleep(1 * time.Second)
+}
+
+// ClaimAllianceGifts claims the alliance gifts: rare gifts one by one via
+// the claim button template, then normal gifts with claim-all, then the
+// white crystal treasure.
 //
-// The GIFTS section of tasks/Alliance.py (ndhao164/Rise-of-Kingdoms-Bot)
-// navigates the alliance menu with fixed coordinates and template-matched
-// claim buttons. The Roboflow gameplay model has no detection classes for
-// the alliance menu tabs or the gift claim buttons, so the flow cannot be
-// reproduced with detections today.
+// Ported from the GIFTS section of tasks/Alliance.py in
+// ndhao164/Rise-of-Kingdoms-Bot.
+func ClaimAllianceGifts(
+	deviceID string,
+	gameView string,
+	detections []common.Detection,
+	adbPath string,
+	config common.TaskConfig,
+	instanceState *state.InstanceState,
+) bool {
+	log.Printf("Claiming alliance gifts on device %s", deviceID)
+
+	if gameView != "city" {
+		log.Println("Not in city view, cannot claim alliance gifts")
+		return false
+	}
+
+	scrW, scrH := screenSize(deviceID, adbPath)
+
+	if !openAllianceMenu(deviceID, adbPath, scrW, scrH) {
+		return false
+	}
+	defer closeAllianceMenu(deviceID, adbPath)
+
+	// Enter the gifts page
+	if !tapScaled(deviceID, adbPath, scrW, scrH, 885, 560) {
+		return false
+	}
+	time.Sleep(2 * time.Second)
+
+	claimed := 0
+
+	// Rare gifts: claim one by one while claim buttons are visible
+	if !tapScaled(deviceID, adbPath, scrW, scrH, 930, 205) {
+		return false
+	}
+	time.Sleep(1 * time.Second)
+	for i := 0; i < 20; i++ {
+		if !tapTemplate(deviceID, adbPath, "alliance_gifts_claim_button") {
+			break
+		}
+		claimed++
+	}
+
+	// Normal gifts: claim all at once
+	if !tapScaled(deviceID, adbPath, scrW, scrH, 670, 205) {
+		return false
+	}
+	time.Sleep(1 * time.Second)
+	if !tapScaled(deviceID, adbPath, scrW, scrH, 1110, 205) {
+		return false
+	}
+	time.Sleep(1 * time.Second)
+
+	// White crystal treasure
+	if !tapScaled(deviceID, adbPath, scrW, scrH, 330, 410) {
+		return false
+	}
+	time.Sleep(1 * time.Second)
+
+	log.Printf("Alliance gifts claimed (rare gifts tapped: %d)", claimed)
+	return true
+}
+
+// DonateAllianceTechnology donates to the officer-recommended alliance
+// technology: open the technology page, tap the recommended technology
+// (just below its "recommended" marker), then tap the donate button
+// repeatedly.
 //
-// TODO(detection): train gameplay-model classes for the alliance gifts tab
-// and the gift claim / claim-all buttons, then implement this task following
-// the source flow: open alliance menu -> GIFTS -> claim rare gifts one by
-// one -> claim normal gifts with claim-all -> claim the crystal treasure.
+// Ported from the TECHNOLOGY section of tasks/Alliance.py in
+// ndhao164/Rise-of-Kingdoms-Bot.
+func DonateAllianceTechnology(
+	deviceID string,
+	gameView string,
+	detections []common.Detection,
+	adbPath string,
+	config common.TaskConfig,
+	instanceState *state.InstanceState,
+) bool {
+	log.Printf("Donating alliance technology on device %s", deviceID)
+
+	if gameView != "city" {
+		log.Println("Not in city view, cannot donate alliance technology")
+		return false
+	}
+
+	scrW, scrH := screenSize(deviceID, adbPath)
+
+	if !openAllianceMenu(deviceID, adbPath, scrW, scrH) {
+		return false
+	}
+	defer closeAllianceMenu(deviceID, adbPath)
+
+	// Enter the technology page
+	if !tapScaled(deviceID, adbPath, scrW, scrH, 760, 560) {
+		return false
+	}
+	time.Sleep(5 * time.Second)
+
+	// The recommended technology sits just below its marker; the source
+	// taps 60px (in 720p space) under the marker.
+	rx, ry, found := findTemplate(deviceID, adbPath, "alliance_tech_recommend")
+	if !found {
+		log.Println("No officer's recommendation marker found")
+		return false
+	}
+	if err := utils.TapScreen(deviceID, adbPath, rx, ry+scaleY(scrH, 60)); err != nil {
+		log.Printf("Error tapping recommended technology: %v", err)
+		return false
+	}
+	time.Sleep(1 * time.Second)
+
+	dx, dy, found := findTemplate(deviceID, adbPath, "alliance_tech_donate")
+	if !found {
+		log.Println("Alliance technology donate button not found")
+		return false
+	}
+	// Donate as many times as the button allows (source taps 20 times)
+	for i := 0; i < 20; i++ {
+		if err := utils.TapScreen(deviceID, adbPath, dx, dy); err != nil {
+			log.Printf("Error tapping donate button: %v", err)
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	log.Println("Alliance technology donations sent")
+	return true
+}

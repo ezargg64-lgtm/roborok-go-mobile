@@ -3,6 +3,7 @@ package id.ezar.roborok;
 import android.app.Activity;
 import android.content.ComponentName;
 import android.content.ServiceConnection;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -12,22 +13,52 @@ import android.os.Looper;
 import android.os.RemoteException;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
 
+    private static final String PREFS_NAME = "roborok_prefs";
+    private static final String[] GATHER_TYPES = {"any", "food", "wood", "stone", "gold"};
+
+    // Per-instance feature flags from the Go core's InstanceConfig
+    // (internal/utils/config.go), in display order: {config key, label, default}.
+    private static final Object[][] FEATURES = {
+            {"claim_quests", "Klaim quest", true},
+            {"claim_only_main_quest", "Hanya quest utama", false},
+            {"enable_scout_micromanagement", "Manajemen scout", true},
+            {"collect_resources", "Kumpulkan resource kota", true},
+            {"gather_resources", "Gathering di map", true},
+            {"farm_barbarians", "Farm barbarian", true},
+            {"produce_materials", "Produksi material (blacksmith)", true},
+            {"buy_mystery_merchant", "Mystery merchant", true},
+            {"enable_captcha_guard", "Penjaga captcha (jeda otomatis)", true},
+    };
+
+    private SharedPreferences prefs;
     private EditText apiKeyInput;
     private EditText civInput;
+    private EditText barbLevelInput;
+    private Spinner gatherTypeSpinner;
+    private final Map<String, Switch> featureSwitches = new LinkedHashMap<>();
+    private TextView shizukuStatusView;
     private TextView statusView;
     private TextView logView;
     private IRoborokService service;
@@ -37,6 +68,7 @@ public class MainActivity extends Activity {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             service = IRoborokService.Stub.asInterface(binder);
+            shizukuStatusView.setText("Shizuku: terhubung");
             setStatus("Terhubung ke proses Shizuku. Siap jalan.");
             refreshLog();
         }
@@ -44,6 +76,7 @@ public class MainActivity extends Activity {
         @Override
         public void onServiceDisconnected(ComponentName name) {
             service = null;
+            shizukuStatusView.setText("Shizuku: terputus");
             setStatus("Proses Shizuku terputus.");
         }
     };
@@ -53,6 +86,7 @@ public class MainActivity extends Activity {
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
                     bindService();
                 } else {
+                    shizukuStatusView.setText("Shizuku: izin ditolak");
                     setStatus("Izin Shizuku ditolak.");
                 }
             };
@@ -60,6 +94,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -71,11 +106,25 @@ public class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
 
+        // ---- Koneksi ----
+        root.addView(sectionHeader("Koneksi"));
         TextView subtitle = new TextView(this);
         subtitle.setText("Butuh: aplikasi Shizuku terpasang & aktif, lalu izin diberikan ke RoboRok.");
         subtitle.setTextSize(13f);
         root.addView(subtitle);
 
+        shizukuStatusView = new TextView(this);
+        shizukuStatusView.setText("Shizuku: belum terhubung");
+        shizukuStatusView.setTextSize(14f);
+        root.addView(shizukuStatusView);
+
+        Button connectBtn = new Button(this);
+        connectBtn.setText("Hubungkan Shizuku");
+        connectBtn.setOnClickListener(v -> connectShizuku());
+        root.addView(connectBtn);
+
+        // ---- Roboflow ----
+        root.addView(sectionHeader("Roboflow"));
         apiKeyInput = new EditText(this);
         apiKeyInput.setHint("Roboflow API key");
         apiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -83,18 +132,47 @@ public class MainActivity extends Activity {
 
         civInput = new EditText(this);
         civInput.setHint("Peradaban (cth: china)");
-        civInput.setText("china");
         civInput.setInputType(InputType.TYPE_CLASS_TEXT);
         root.addView(civInput);
 
+        // ---- Fitur ----
+        root.addView(sectionHeader("Fitur"));
+        for (Object[] feature : FEATURES) {
+            String key = (String) feature[0];
+            Switch sw = new Switch(this);
+            sw.setText(feature[1] + "  (" + key + ")");
+            sw.setTextSize(14f);
+            featureSwitches.put(key, sw);
+            root.addView(sw);
+        }
+
+        // ---- Pengaturan ----
+        root.addView(sectionHeader("Pengaturan"));
+        TextView barbLabel = new TextView(this);
+        barbLabel.setText("Level barbarian (barbarian_level)");
+        barbLabel.setTextSize(13f);
+        root.addView(barbLabel);
+        barbLevelInput = new EditText(this);
+        barbLevelInput.setHint("1");
+        barbLevelInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        root.addView(barbLevelInput);
+
+        TextView gatherLabel = new TextView(this);
+        gatherLabel.setText("Jenis resource gathering (gather_resource_type)");
+        gatherLabel.setTextSize(13f);
+        root.addView(gatherLabel);
+        gatherTypeSpinner = new Spinner(this);
+        ArrayAdapter<String> gatherAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, GATHER_TYPES);
+        gatherAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        gatherTypeSpinner.setAdapter(gatherAdapter);
+        root.addView(gatherTypeSpinner);
+
+        // ---- Bot ----
+        root.addView(sectionHeader("Bot"));
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.CENTER_HORIZONTAL);
-
-        Button connectBtn = new Button(this);
-        connectBtn.setText("Hubungkan Shizuku");
-        connectBtn.setOnClickListener(v -> connectShizuku());
-        btnRow.addView(connectBtn);
 
         Button startBtn = new Button(this);
         startBtn.setText("Mulai Bot");
@@ -125,13 +203,33 @@ public class MainActivity extends Activity {
         logView = new TextView(this);
         logView.setTextSize(11f);
         logView.setTypeface(Typeface.MONOSPACE);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(logView);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        ScrollView logScroll = new ScrollView(this);
+        logScroll.addView(logView);
+        root.addView(logScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 600));
 
-        setContentView(root);
+        ScrollView pageScroll = new ScrollView(this);
+        pageScroll.addView(root);
+        setContentView(pageScroll);
+
+        restorePrefs();
+        attachSaveListeners();
         Shizuku.addRequestPermissionResultListener(permissionListener);
+    }
+
+    private TextView sectionHeader(String text) {
+        TextView header = new TextView(this);
+        header.setText(text);
+        header.setTextSize(16f);
+        header.setTypeface(Typeface.DEFAULT_BOLD);
+        header.setPadding(0, 36, 0, 8);
+        return header;
+    }
+
+    @Override
+    protected void onPause() {
+        savePrefs();
+        super.onPause();
     }
 
     @Override
@@ -140,12 +238,74 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    // ---- Persistence (SharedPreferences) ----
+
+    private void restorePrefs() {
+        apiKeyInput.setText(prefs.getString("api_key", ""));
+        civInput.setText(prefs.getString("civilization", "china"));
+        for (Object[] feature : FEATURES) {
+            String key = (String) feature[0];
+            boolean def = (Boolean) feature[2];
+            featureSwitches.get(key).setChecked(prefs.getBoolean(key, def));
+        }
+        barbLevelInput.setText(String.valueOf(prefs.getInt("barbarian_level", 1)));
+        String gather = prefs.getString("gather_resource_type", "any");
+        for (int i = 0; i < GATHER_TYPES.length; i++) {
+            if (GATHER_TYPES[i].equals(gather)) {
+                gatherTypeSpinner.setSelection(i);
+                break;
+            }
+        }
+    }
+
+    private void attachSaveListeners() {
+        for (Switch sw : featureSwitches.values()) {
+            sw.setOnCheckedChangeListener((buttonView, isChecked) -> savePrefs());
+        }
+        gatherTypeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                savePrefs();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+    }
+
+    private void savePrefs() {
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.putString("api_key", apiKeyInput.getText().toString().trim());
+        String civ = civInput.getText().toString().trim();
+        editor.putString("civilization", civ.isEmpty() ? "china" : civ);
+        for (Map.Entry<String, Switch> e : featureSwitches.entrySet()) {
+            editor.putBoolean(e.getKey(), e.getValue().isChecked());
+        }
+        editor.putInt("barbarian_level", parseBarbLevel());
+        Object gather = gatherTypeSpinner.getSelectedItem();
+        editor.putString("gather_resource_type", gather == null ? "any" : gather.toString());
+        editor.apply();
+    }
+
+    private int parseBarbLevel() {
+        try {
+            int level = Integer.parseInt(barbLevelInput.getText().toString().trim());
+            return Math.max(1, level);
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+    }
+
+    // ---- Shizuku / bot control ----
+
     private void setStatus(String text) {
         statusView.setText("Status: " + text);
     }
 
     private void connectShizuku() {
         if (!Shizuku.pingBinder()) {
+            shizukuStatusView.setText("Shizuku: belum aktif");
             setStatus("Shizuku belum aktif. Buka aplikasi Shizuku dan aktifkan dulu (wireless debugging / ADB), lalu coba lagi.");
             return;
         }
@@ -153,6 +313,7 @@ public class MainActivity extends Activity {
             bindService();
         } else {
             Shizuku.requestPermission(0);
+            shizukuStatusView.setText("Shizuku: menunggu izin…");
             setStatus("Menunggu izin Shizuku…");
         }
     }
@@ -170,6 +331,7 @@ public class MainActivity extends Activity {
     }
 
     private void startBot() {
+        savePrefs();
         IRoborokService svc = service;
         if (svc == null) {
             setStatus("Belum terhubung ke Shizuku. Tekan \"Hubungkan Shizuku\" dulu.");
@@ -180,11 +342,9 @@ public class MainActivity extends Activity {
             setStatus("Isi Roboflow API key dulu.");
             return;
         }
-        String civ = civInput.getText().toString().trim();
-        if (civ.isEmpty()) civ = "china";
         String binaryPath = getApplicationInfo().nativeLibraryDir + "/libroborok.so";
         try {
-            int result = svc.startBot(buildConfig(key, civ), binaryPath);
+            int result = svc.startBot(buildConfig(), binaryPath);
             if (result == 0) {
                 setStatus("Bot dimulai. Buka Rise of Kingdoms, bot akan mengambil alih.");
             } else if (result == 1) {
@@ -227,7 +387,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String buildConfig(String apiKey, String civilization) throws JSONException {
+    // buildConfig reads the current UI state (fields, switches, spinner).
+    private String buildConfig() throws JSONException {
+        String apiKey = apiKeyInput.getText().toString().trim();
+        String civ = civInput.getText().toString().trim();
+        if (civ.isEmpty()) civ = "china";
+        Object gather = gatherTypeSpinner.getSelectedItem();
+
         JSONObject buildingLevels = new JSONObject();
         for (String b : new String[]{
                 "city_hall", "barracks", "archery_range", "stable", "siege_workshop", "academy"
@@ -235,6 +401,13 @@ public class MainActivity extends Activity {
         JSONObject troopLevels = new JSONObject();
         for (String t : new String[]{"infantry", "archers", "cavalry", "siege"})
             troopLevels.put(t, 0);
+
+        JSONObject instance = new JSONObject()
+                .put("device_id", "local")
+                .put("preferred_civilization", civ);
+        for (Map.Entry<String, Switch> e : featureSwitches.entrySet()) {
+            instance.put(e.getKey(), e.getValue().isChecked());
+        }
 
         JSONObject root = new JSONObject();
         root.put("global", new JSONObject()
@@ -244,24 +417,11 @@ public class MainActivity extends Activity {
                 .put("refresh_interval_ms", 1000)
                 .put("report_endpoint", "http://localhost:3000/api/stats")
                 .put("reporting_interval_s", 300));
-        root.put("instances", new JSONObject()
-                .put("phone", new JSONObject()
-                        .put("device_id", "local")
-                        .put("preferred_civilization", civilization)
-                        .put("claim_quests", true)
-                        .put("claim_only_main_quest", false)
-                        .put("enable_scout_micromanagement", true)
-                        .put("collect_resources", true)
-                        .put("gather_resources", true)
-                        .put("farm_barbarians", true)
-                        .put("enable_captcha_guard", true)
-                        // Detection-blocked in the core for now; keep off.
-                        .put("produce_materials", false)
-                        .put("buy_mystery_merchant", false)));
+        root.put("instances", new JSONObject().put("phone", instance));
         root.put("gameplay", new JSONObject()
                 .put("adb_path", "local")
-                .put("barbarian_level", 1)
-                .put("gather_resource_type", "any")
+                .put("barbarian_level", parseBarbLevel())
+                .put("gather_resource_type", gather == null ? "any" : gather.toString())
                 .put("startup_tasks", new JSONArray(new String[]{"clear_trees", "recruit_second_builder"}))
                 .put("max_city_hall_level", 25)
                 .put("preferred_alliance", "")

@@ -4,26 +4,25 @@ import (
 	"log"
 	"roborok/internal/common"
 	"roborok/internal/state"
+	"roborok/internal/utils"
+	"roborok/internal/vision"
+	"time"
 )
 
 // BuyFromMysteryMerchant buys the resource-priced offers at the mystery
 // merchant (courier station).
 //
-// Ported from tasks/MysteryMerchant.py in ndhao164/Rise-of-Kingdoms-Bot.
-// The source flow is: return to the city, open the merchant via its icon,
-// repeatedly tap every "buy with food" and "buy with wood" button while
-// scrolling the offer list, then use the free refresh and repeat. Offers
-// priced in gems are never bought.
+// Ported from tasks/MysteryMerchant.py in ndhao164/Rise-of-Kingdoms-Bot,
+// using the local template matcher instead of OpenCV. The source flow is:
+// return to the city, open the merchant via its icon, repeatedly tap
+// every "buy with food" and "buy with wood" button while scrolling the
+// offer list, then use the free refresh and repeat. Offers priced in gems
+// are never bought — only the food/wood templates are matched, so gem
+// offers are structurally impossible to tap.
 //
-// The Roboflow gameplay model currently has no detection classes for the
-// merchant icon, the buy-with-food / buy-with-wood buttons, or the free
-// refresh button, so the flow cannot run yet. The handler is wired behind
-// the buy_mystery_merchant config flag so it starts working as soon as the
-// classes exist.
-//
-// TODO(detection): train gameplay-model classes for the mystery merchant
-// icon, the resource buy buttons and the free refresh button, then
-// implement the source flow above (resource-priced offers only).
+// The only deliberate deviation from the source is a safety cap on the
+// number of free refreshes per run (the source loops until the free
+// refresh button disappears).
 func BuyFromMysteryMerchant(
 	deviceID string,
 	gameView string,
@@ -32,14 +31,66 @@ func BuyFromMysteryMerchant(
 	config common.TaskConfig,
 	instanceState *state.InstanceState,
 ) bool {
-	log.Printf("Mystery merchant on device %s is waiting on detection classes (merchant icon/buy buttons)", deviceID)
+	log.Printf("Visiting the mystery merchant on device %s", deviceID)
 
-	// We need to be in city view once the flow is implemented
 	if gameView != "city" {
 		log.Println("Not in city view, cannot visit the mystery merchant")
 		return false
 	}
 
-	// TODO(detection): no mystery merchant classes in the gameplay model yet.
-	return false
+	if !tapTemplate(deviceID, adbPath, "merchant_icon") {
+		log.Println("Mystery merchant not found")
+		return false
+	}
+	time.Sleep(2 * time.Second)
+
+	scrW, scrH := screenSize(deviceID, adbPath)
+	boughtAny := false
+
+	const maxRefreshes = 3
+	for refresh := 0; ; refresh++ {
+		// Scroll through the offer list, buying every resource-priced
+		// offer on the way, mirroring the source's five swipe passes.
+		for pass := 0; pass < 5; pass++ {
+			for _, template := range []string{"merchant_buy_with_food", "merchant_buy_with_wood"} {
+				matches, err := vision.CaptureAndFindAllTemplates(deviceID, adbPath, template, 6)
+				if err != nil {
+					log.Printf("Error finding %s buttons: %v", template, err)
+					continue
+				}
+				for _, m := range matches {
+					log.Printf("Buying offer via %s at (%d, %d) score %.3f", template, m.X, m.Y, m.Score)
+					if err := utils.TapScreen(deviceID, adbPath, m.X, m.Y); err != nil {
+						log.Printf("Error tapping buy button: %v", err)
+						continue
+					}
+					boughtAny = true
+					time.Sleep(500 * time.Millisecond)
+				}
+			}
+
+			// Scroll the offer list down (source coordinates, 1280x720)
+			if err := utils.SwipeScreen(deviceID, adbPath,
+				scaleX(scrW, 730), scaleY(scrH, 575),
+				scaleX(scrW, 730), scaleY(scrH, 475), 1000); err != nil {
+				log.Printf("Error scrolling merchant offers: %v", err)
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+
+		if refresh >= maxRefreshes {
+			log.Println("Reached free refresh safety cap for this run")
+			break
+		}
+		if !tapTemplate(deviceID, adbPath, "merchant_free_btn") {
+			log.Println("No free refresh available, done at the mystery merchant")
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+
+	if boughtAny {
+		log.Println("Mystery merchant purchases completed")
+	}
+	return boughtAny
 }

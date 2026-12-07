@@ -15,7 +15,7 @@ SDK="$HOME/workspace/android-sdk"
 BT="$SDK/build-tools/34.0.0"
 ANDROID_JAR="$SDK/platforms/android-34/android.jar"
 WORK=/tmp/roborok-build
-KEYSTORE="$HOME/.android/debug.keystore"
+KEYSTORE="$REPO/android-app/manual-build/debug.keystore"
 
 rm -rf "$WORK"
 mkdir -p "$WORK"/{gen,classes,dex,libs}

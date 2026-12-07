@@ -5,11 +5,12 @@
 ## What changed in this fork
 
 - **On-device mode for the Go core** — set `"adb_path": "local"` in the config and the bot runs its shell commands (`input tap`, `screencap`, `am`, `monkey`) directly on the phone instead of through a host PC's ADB. The original ADB mode is unchanged. See `config.mobile.example.json`.
-- **Android APK wrapper** (`android-app/`) — a thin app that bundles the Go binary (arm64) and launches it with shell-level privileges via **[Shizuku](https://github.com/RikkaApps/Shizuku)** (no root). You enter your Roboflow API key in the app, press Start, and the bot plays on the phone itself.
+- **Android APK wrapper** (`android-app/`) — a thin app that bundles the Go binary (arm64) and launches it with shell-level privileges via **[Shizuku](https://github.com/RikkaApps/Shizuku)** (no root). Its settings screen (Koneksi / Roboflow / Fitur / Pengaturan / Bot sections) lets you enter the Roboflow API key, flip every per-instance feature flag with switches, and set the barbarian level and gathering resource type — all values persist in SharedPreferences, so nothing has to be re-entered or hand-edited in config files.
   - Kotlin sources: `android-app/app/src/main/java/`
   - Equivalent Java sources used for the manual (Gradle-free) build: `android-app/manual-src/`
   - Prebuilt APK: see the GitHub **Releases** page.
-- **Daily-task features ported from two Python bots** (see Credits): collecting, alliance help, world-map gathering, barbarian farming, a captcha guard, plus materials production and mystery merchant wired in behind config flags. All flows were re-implemented with Roboflow detections — no Python, no template matching.
+- **Daily-task features ported from two Python bots** (see Credits): collecting, alliance help, alliance gifts & technology donation, world-map gathering, barbarian farming, materials production, mystery merchant, and a captcha guard.
+- **Hybrid vision** — Roboflow detections remain the primary "eyes", and a **local template-matching layer** (pure Go, normalized cross-correlation, no OpenCV/cgo) covers the UI elements the Roboflow model has no classes for: the map search panel, the popup Gather/Attack buttons, the blacksmith production button, the mystery merchant, alliance gift claims, and the verification screens. Templates live in `internal/vision/templates/` (captured at 1280x720 by the source project — matching is single-scale, so it works best near that resolution).
 
 ### Ported features & config flags
 
@@ -18,20 +19,25 @@ Per-instance flags (under `instances.<name>` in `config.json`):
 | Flag | Feature | Notes |
 | --- | --- | --- |
 | `collect_resources` | Collect finished resources/troops from city buildings (farm, lumber mill, quarry, goldmine, barracks, ranges, stable, siege workshop, alliance center) | Every 5 min |
-| `farm_barbarians` | Attack barbarians found on the world map and dispatch a march | Target level via `gameplay.barbarian_level` (see limitations) |
-| `gather_resources` | Send a march to gather from a visible resource node (`gold` prefers goldmine nodes) | Resource type via `gameplay.gather_resource_type`: `food` / `wood` / `stone` / `gold` / `any` |
-| `produce_materials` | Material production at the blacksmith | ⚠️ Waiting on detection classes (see limitations) |
-| `buy_mystery_merchant` | Buy resource-priced offers at the mystery merchant | ⚠️ Waiting on detection classes (see limitations) |
-| `enable_captcha_guard` | Pause the bot and log clearly when a verification/captcha screen is detected, so a human can solve it | No paid solver APIs |
+| `farm_barbarians` | Attack barbarians and dispatch a march — primary flow drives the map search panel with templates (level via `gameplay.barbarian_level`), with on-map Roboflow detection as fallback | Target level via `gameplay.barbarian_level` |
+| `gather_resources` | Send a march to gather from a visible resource node (`gold` prefers goldmine nodes); the popup Gather button is template-matched | Resource type via `gameplay.gather_resource_type`: `food` / `wood` / `stone` / `gold` / `any` |
+| `produce_materials` | Material production at the blacksmith (production button template-matched; produces a balanced batch of all four materials) | Needs the blacksmith position recorded in state, or its panel already open (see limitations) |
+| `buy_mystery_merchant` | Buy resource-priced offers at the mystery merchant (food/wood buttons template-matched, free refresh included; gem offers are never tapped) | Every 30 min |
+| `enable_captcha_guard` | Pause the bot and log clearly when a verification/captcha screen is detected (template-matched), so a human can solve it | No paid solver APIs |
 
-Alliance help (request + provide) is always on: it fires only when the game shows the `alliance_help_available` / `alliance_help_requested` indicators.
+Alliance help (request + provide) is always on: it fires only when the game shows the `alliance_help_available` / `alliance_help_requested` indicators. Alliance gift claiming and technology donation are also always on, on a 30-minute cooldown, following the source bot's menu flows.
 
-**Current limitations** — the Roboflow gameplay model has no classes yet for: the map search panel (resource/barbarian tabs, level +/-, search button), the popup Gather/Attack buttons, the blacksmith & material icons, the mystery merchant icon & buy buttons, alliance gift claim buttons, and the verification screens. The affected steps are marked `TODO(detection)` in the code; the tasks are structured so they start working once those classes are trained into the model.
+**Current limitations**
+- Template matching is **single-scale**: the templates were captured at 1280x720, so scores drop on very different resolutions (Roboflow detections are unaffected). The affected steps are the template-driven ones listed above.
+- Materials production needs the blacksmith's position: the gameplay model has no blacksmith class and the source bot's one-time grid-scan + OCR building discovery is not ported, so until a position is recorded in the instance state the task only runs when the blacksmith panel is already open. Without OCR, the source's "produce the scarcest material" choice is replaced by a balanced batch of all four materials.
+- Gathering still picks nodes from Roboflow detections (only gold is distinguishable); the source's OCR-driven scarcest-resource choice and search-panel type/level selection for all types are not ported yet.
+- Barbarian battle-result tracking (victory/defeat mail, hold position, AP recovery) is not reproduced; the templates for it are embedded but unused so far.
+- Remaining gaps are marked `TODO(detection)` / `TODO(captcha)` in the code.
 
 ## Credits
 
 - Original bot, Roboflow models and training data: [jnesss/roborok-go](https://github.com/jnesss/roborok-go)
-- Collecting, alliance, gathering, barbarians, materials, mystery merchant and verification flows adapted from [ndhao164/Rise-of-Kingdoms-Bot](https://github.com/ndhao164/Rise-of-Kingdoms-Bot) (MIT)
+- Collecting, alliance, gathering, barbarians, materials, mystery merchant and verification flows adapted from [ndhao164/Rise-of-Kingdoms-Bot](https://github.com/ndhao164/Rise-of-Kingdoms-Bot) (MIT). The UI template images in `internal/vision/templates/` also come from that project (MIT) — see the NOTICE file there.
 - Farm state machines and the captcha pause-and-notify pattern adapted from [GabrielAgrela/OSROKBOT](https://github.com/GabrielAgrela/OSROKBOT) (MIT)
 
 ## Requirements

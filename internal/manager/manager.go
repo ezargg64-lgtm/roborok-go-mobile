@@ -176,6 +176,18 @@ func (m *Manager) initializeTasks(instance *Instance) {
 			Handler:     actions.ProvideAllianceHelp,
 		},
 		{
+			Name:        "claim_alliance_gifts",
+			Priority:    130,
+			CooldownSec: 1800, // Check every 30 minutes
+			Handler:     actions.ClaimAllianceGifts,
+		},
+		{
+			Name:        "donate_alliance_technology",
+			Priority:    125,
+			CooldownSec: 1800, // Check every 30 minutes
+			Handler:     actions.DonateAllianceTechnology,
+		},
+		{
 			Name:        "process_build_order",
 			Priority:    95, // High priority, just below city hall
 			CooldownSec: 0,  // Check every second if not successful
@@ -482,7 +494,7 @@ func (m *Manager) RunGameplayIteration(instance *Instance) {
 	// Captcha guard (ported pattern from OSROKBOT / Rise-of-Kingdoms-Bot):
 	// if a verification screen is showing, pause and let a human solve it
 	// instead of blindly continuing to tap.
-	if instance.Config.EnableCaptchaGuard && actions.IsVerificationScreen(detections) {
+	if instance.Config.EnableCaptchaGuard && actions.IsVerificationScreen(screenshot, detections) {
 		actions.LogCaptchaPause(instance.ID)
 		m.Pause()
 		return

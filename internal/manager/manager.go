@@ -24,6 +24,12 @@ type Manager struct {
 	pauseLock           sync.Mutex
 	noActionCount       map[string]int  // Track consecutive no-action iterations per instance
 	lastBuildSuccessful map[string]bool // Track success by instance ID
+
+	// Test seams, defaulted by NewManager and substituted in tests
+	// so the tutorial gate can be exercised without a device.
+	tutorialRunner func(deviceID, roboflowAPIKey, roboflowModelID, adbPath, preferredCivilization string, instanceState *state.InstanceState) actions.TutorialRunResult
+	sleep          func(time.Duration)
+	restartApp     func(deviceID, adbPath string)
 }
 
 // Instance represents a game instance
@@ -107,6 +113,11 @@ func NewManager(config *utils.Config, reporter *report.Reporter) *Manager {
 		StatePath:           filepath.Join(".", "instance_states.json"),
 		noActionCount:       make(map[string]int),
 		lastBuildSuccessful: make(map[string]bool),
+		tutorialRunner:      actions.RunTutorialAutomation,
+		sleep:               time.Sleep,
+		restartApp: func(deviceID, adbPath string) {
+			_ = utils.RestartApp(deviceID, adbPath)
+		},
 	}
 }
 
@@ -340,13 +351,21 @@ func (m *Manager) RunInstanceLoop(id string, instance *Instance) {
 	}
 }
 
-// RunTutorial handles the tutorial automation
+// RunTutorial handles the tutorial automation.
+//
+// A run whose vision provider never produced a single usable
+// observation (TutorialRunDetectionFailed — e.g. the configured
+// model answers 404) is NOT an unfinished tutorial. After the
+// attempts are exhausted in that state, this logs one clear warning
+// and returns, so RunInstanceLoop proceeds to the main task loop:
+// a missing or unreachable model must never deadlock the bot.
 func (m *Manager) RunTutorial(instance *Instance) {
 	log.Printf("[%s] Starting tutorial sequence", instance.ID)
 
 	// Maximum attempts for tutorial completion
 	const maxTutorialAttempts = 3
 	attempts := 0
+	detectionFailedAttempts := 0
 
 	for attempts < maxTutorialAttempts {
 		// Check if the tutorial is actually done based on our sequence tracking
@@ -357,7 +376,7 @@ func (m *Manager) RunTutorial(instance *Instance) {
 		)
 		if err != nil {
 			log.Printf("[%s] Error checking tutorial status: %v", instance.ID, err)
-			time.Sleep(1 * time.Second)
+			m.sleep(1 * time.Second)
 			continue
 		}
 
@@ -373,7 +392,7 @@ func (m *Manager) RunTutorial(instance *Instance) {
 			instance.ID, attempts+1, maxTutorialAttempts)
 
 		// Call the tutorial automation function with configuration and state tracking
-		success := actions.RunTutorialAutomation(
+		result := m.tutorialRunner(
 			instance.DeviceID,
 			m.Config.Global.RoboflowAPIKey,
 			m.Config.Global.RoboflowTutorialModel,
@@ -382,14 +401,19 @@ func (m *Manager) RunTutorial(instance *Instance) {
 			instance.State, // Pass the state for tracking
 		)
 
-		if success {
+		switch result {
+		case actions.TutorialRunCompleted:
 			// The automation should have updated the state already
 			log.Printf("[%s] Tutorial completed successfully", instance.ID)
 			instance.State.TutorialCompleted = true
 			instance.State.CityHallLevel = 2
 			m.SaveInstanceStates()
 			return
-		} else {
+		case actions.TutorialRunDetectionFailed:
+			detectionFailedAttempts++
+			log.Printf("[%s] Tutorial attempt %d/%d could not observe the game (vision provider failure), retrying",
+				instance.ID, attempts+1, maxTutorialAttempts)
+		default:
 			log.Printf("[%s] Tutorial automation failed, retrying", instance.ID)
 		}
 
@@ -398,19 +422,29 @@ func (m *Manager) RunTutorial(instance *Instance) {
 		// If we've tried multiple times and failed, try restarting the app
 		if attempts == maxTutorialAttempts-1 {
 			log.Printf("[%s] Multiple tutorial attempts failed, restarting the application", instance.ID)
-			utils.RestartApp(instance.DeviceID, m.Config.Gameplay.ADBPath)
+			m.restartApp(instance.DeviceID, m.Config.Gameplay.ADBPath)
 
 			// Reset tracking state since we're restarting
 			instance.State.TutorialUpgradeCompleteClicked = false
 			instance.State.TutorialFinalArrowClicked = false
 
-			time.Sleep(15 * time.Second) // Wait longer for app to fully restart
-		} else {
-			time.Sleep(5 * time.Second) // Wait before next attempt
+			m.sleep(15 * time.Second) // Wait longer for app to fully restart
+		} else if attempts < maxTutorialAttempts {
+			m.sleep(5 * time.Second) // Wait before next attempt
 		}
 
 		// Save state after each attempt to persist tracking information
 		m.SaveInstanceStates()
+	}
+
+	if detectionFailedAttempts == maxTutorialAttempts {
+		// Every attempt failed to observe the game at all: the
+		// configured vision model is missing or unreachable, which
+		// says nothing about the tutorial itself. Warn once, in
+		// terms the owner can act on, and proceed to the main
+		// task loop instead of gating on it forever.
+		log.Printf("[%s] Pemeriksaan tutorial gagal (model tidak dapat dihubungi) — melanjutkan ke tugas utama; selesaikan tutorial manual bila masih berjalan", instance.ID)
+		return
 	}
 
 	log.Printf("[%s] Failed to complete tutorial after %d attempts", instance.ID, maxTutorialAttempts)

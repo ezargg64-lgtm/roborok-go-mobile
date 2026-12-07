@@ -13,6 +13,79 @@ import (
 
 var civilizationScrollAttempts = 0
 
+// TutorialDetectionOutcome classifies a single provider-routed
+// tutorial detection call. A failed provider call is a distinct
+// outcome from "no tutorial element visible": the two must never be
+// conflated, or an unreachable model (404, network, parse failure)
+// becomes indistinguishable from an unfinished tutorial and
+// deadlocks the tutorial gate.
+type TutorialDetectionOutcome int
+
+const (
+	// TutorialOutcomeElementPresent: detection succeeded and at
+	// least one tutorial element is visible — run the sequence.
+	TutorialOutcomeElementPresent TutorialDetectionOutcome = iota
+	// TutorialOutcomeClear: detection succeeded and no tutorial
+	// element is visible.
+	TutorialOutcomeClear
+	// TutorialOutcomeDetectionFailed: the provider call itself
+	// errored — nothing was observed at all.
+	TutorialOutcomeDetectionFailed
+)
+
+// classifyTutorialDetection maps one detection call to its outcome.
+func classifyTutorialDetection(detections []common.Detection, err error) TutorialDetectionOutcome {
+	if err != nil {
+		return TutorialOutcomeDetectionFailed
+	}
+	if HasTutorialElement(detections) {
+		return TutorialOutcomeElementPresent
+	}
+	return TutorialOutcomeClear
+}
+
+// HasTutorialElement reports whether the detections contain any
+// element the tutorial sequence can act on, above the confidence
+// threshold: the guided-tap elements, or civilizations and their
+// selected states from the civilization selection screen.
+func HasTutorialElement(detections []common.Detection) bool {
+	for _, det := range detections {
+		if det.Confidence <= common.MinConfidence {
+			continue
+		}
+		switch det.Class {
+		case "skip button", "counselor text bubble", "confirm_button",
+			"click_arrow", "click_target", "upgrade_complete":
+			return true
+		}
+		if isCivilization(det.Class) {
+			return true
+		}
+		if strings.HasSuffix(det.Class, "_selected") &&
+			isCivilization(strings.TrimSuffix(det.Class, "_selected")) {
+			return true
+		}
+	}
+	return false
+}
+
+// TutorialRunResult is the outcome of one RunTutorialAutomation run.
+type TutorialRunResult int
+
+const (
+	// TutorialRunCompleted: the tutorial sequence finished.
+	TutorialRunCompleted TutorialRunResult = iota
+	// TutorialRunIncomplete: detection worked but the tutorial is
+	// genuinely unfinished (the run timed out with a healthy
+	// provider observing the game).
+	TutorialRunIncomplete
+	// TutorialRunDetectionFailed: the run could not observe the
+	// game — the vision provider errored throughout (e.g. the
+	// configured model answers 404). A provider problem, not an
+	// unfinished tutorial.
+	TutorialRunDetectionFailed
+)
+
 // IsTutorialComplete checks if the tutorial has been completed
 // It simply checks if we've completed both required steps in the sequence
 func IsTutorialComplete(deviceID, adbPath string, instanceState *state.InstanceState) (bool, error) {
@@ -33,7 +106,11 @@ func IsTutorialComplete(deviceID, adbPath string, instanceState *state.InstanceS
 	return false, nil
 }
 
-// RunTutorialAutomation runs the tutorial automation with state tracking
+// RunTutorialAutomation runs the tutorial automation with state tracking.
+// Detection goes through the configured vision provider (see
+// vision.DetectTutorial): the Roboflow tutorial model is only used
+// when the provider calls for it, so a Gemini or hybrid setup is
+// never held hostage by an unreachable Roboflow model.
 func RunTutorialAutomation(
 	deviceID string,
 	roboflowAPIKey string,
@@ -41,7 +118,7 @@ func RunTutorialAutomation(
 	adbPath string,
 	preferredCivilization string,
 	instanceState *state.InstanceState,
-) bool {
+) TutorialRunResult {
 	log.Printf("Starting tutorial automation for device %s", deviceID)
 	log.Printf("Using civilization: %s", preferredCivilization)
 
@@ -80,13 +157,23 @@ func RunTutorialAutomation(
 	// If we're in the same state for too many iterations, we might be stuck
 	const maxStuckIterations = 20
 
-	// Backoff state for Roboflow send failures: when the network is
+	// Backoff state for detection failures: when the provider is
 	// unreachable every attempt fails within milliseconds, and without
 	// pacing the loop would retry (and log) several times a second.
-	// Failed attempts are kept at least roboflowFailureBackoff apart;
+	// Failed attempts are kept at least detectionFailureBackoff apart;
 	// any success resets the pacing.
-	var lastRoboflowFailure time.Time
-	const roboflowFailureBackoff = 10 * time.Second
+	var lastDetectionFailure time.Time
+	const detectionFailureBackoff = 10 * time.Second
+
+	// Detection-failure tracking for this run. A provider that errors
+	// on every call (e.g. a model that answers 404 for this
+	// workspace) will keep erroring for the whole run: after
+	// maxConsecutiveDetectionFailures in a row the run aborts as
+	// TutorialRunDetectionFailed instead of burning the full timeout
+	// pretending the tutorial is merely unfinished.
+	consecutiveDetectionFailures := 0
+	sawDetection := false
+	const maxConsecutiveDetectionFailures = 5
 
 	// Main tutorial automation loop - run until timeout or completion
 	for time.Now().Before(tutorialTimeout) {
@@ -99,7 +186,7 @@ func RunTutorialAutomation(
 				log.Printf("Error checking tutorial completion: %v", err)
 			} else if isComplete {
 				log.Println("Tutorial completed!")
-				return true
+				return TutorialRunCompleted
 			}
 		}
 
@@ -111,35 +198,33 @@ func RunTutorialAutomation(
 			continue
 		}
 
-		// Send to Roboflow for analysis
-		resp, err := vision.SendToRoboflow(screenshot, roboflowAPIKey, roboflowModelID)
-		if err != nil {
+		// Detect tutorial elements through the configured vision
+		// provider (Roboflow tutorial model, Gemini, or hybrid) —
+		// the same routing gameplay detection uses. A provider
+		// error here is DETECTION_FAILED, not "tutorial not
+		// completed": the two are never conflated.
+		detections, err := vision.DetectTutorial(screenshot, roboflowAPIKey, roboflowModelID)
+		if classifyTutorialDetection(detections, err) == TutorialOutcomeDetectionFailed {
 			// One log line per failure, credentials redacted (the
 			// error is already redacted at its source; this is a
 			// second pass in case that ever changes).
-			log.Printf("Error sending to Roboflow: %s", vision.OneLine(vision.RedactAPIKey(err.Error())))
-			if !lastRoboflowFailure.IsZero() {
-				if elapsed := time.Since(lastRoboflowFailure); elapsed < roboflowFailureBackoff {
-					time.Sleep(roboflowFailureBackoff - elapsed)
+			log.Printf("Error detecting tutorial elements: %s", vision.OneLine(vision.RedactAPIKey(err.Error())))
+			consecutiveDetectionFailures++
+			if consecutiveDetectionFailures >= maxConsecutiveDetectionFailures {
+				log.Printf("Tutorial detection failed %d times in a row; the vision provider cannot observe the game, aborting this run", consecutiveDetectionFailures)
+				return TutorialRunDetectionFailed
+			}
+			if !lastDetectionFailure.IsZero() {
+				if elapsed := time.Since(lastDetectionFailure); elapsed < detectionFailureBackoff {
+					time.Sleep(detectionFailureBackoff - elapsed)
 				}
 			}
-			lastRoboflowFailure = time.Now()
+			lastDetectionFailure = time.Now()
 			continue
 		}
-		lastRoboflowFailure = time.Time{}
-
-		// Convert to common.Detection format
-		var detections []common.Detection
-		for _, pred := range resp.Predictions {
-			detections = append(detections, common.Detection{
-				Class:      pred.Class,
-				X:          pred.X,
-				Y:          pred.Y,
-				Width:      pred.Width,
-				Height:     pred.Height,
-				Confidence: pred.Confidence,
-			})
-		}
+		consecutiveDetectionFailures = 0
+		lastDetectionFailure = time.Time{}
+		sawDetection = true
 
 		// Log occasional detection information
 		if len(detections) > 0 {
@@ -202,7 +287,7 @@ func RunTutorialAutomation(
 				isComplete, _ := IsTutorialComplete(deviceID, adbPath, instanceState)
 				if isComplete {
 					log.Println("Tutorial was already completed!")
-					return true
+					return TutorialRunCompleted
 				}
 
 				// Try tapping center of screen to dismiss any dialogs
@@ -223,12 +308,18 @@ func RunTutorialAutomation(
 			instanceState.TutorialFinalArrowClicked {
 			log.Println("Detected complete tutorial sequence (upgrade complete + final arrow)!")
 			instanceState.TutorialCompleted = true
-			return true
+			return TutorialRunCompleted
 		}
 	}
 
 	log.Println("Tutorial automation timed out")
-	return false
+	if !sawDetection {
+		// Not a single successful observation in the whole run:
+		// the provider never answered, so this says nothing about
+		// the tutorial itself.
+		return TutorialRunDetectionFailed
+	}
+	return TutorialRunIncomplete
 }
 
 // TutorialState represents the current state of the tutorial

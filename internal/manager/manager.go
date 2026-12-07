@@ -49,6 +49,16 @@ var taskRequirements = map[string]common.DetectionRequirement{
 	"collect_quests": {
 		RequiresAny: []string{"main_quest_claimable", "quests_claimable"},
 	},
+	"collect_resources": {
+		RequiresAll: []string{"in_city"},
+		RequiresAny: []string{"farm", "lumber_mill", "quarry", "goldmine", "barracks", "archery_range", "stable", "siege_workshop", "alliance_center"},
+	},
+	"produce_materials": {
+		RequiresAll: []string{"in_city"},
+	},
+	"mystery_merchant": {
+		RequiresAll: []string{"in_city"},
+	},
 	"join_alliance": {
 		RequiresNone: []string{"in_alliance"},
 	},
@@ -83,8 +93,9 @@ var taskRequirements = map[string]common.DetectionRequirement{
 	"manage_scouts": {
 		RequiresAny: []string{"scout_camp_idle", "scout_camp_upgradeable_idle"},
 	},
-	// Farm barbarians and challenge barbarians have no specific detection requirements
-	// They'll be handled based on troop availability in their handlers
+	// Farm barbarians, gather resources and challenge barbarians have no
+	// specific detection requirements - they navigate to the map and look
+	// for their targets in their handlers
 }
 
 // NewManager creates a new instance manager
@@ -152,21 +163,18 @@ func (m *Manager) LoadInstanceStates(filepath string) error {
 func (m *Manager) initializeTasks(instance *Instance) {
 	// Define tasks in priority order (highest priority first)
 	instance.Tasks = []common.Task{
-		/*
-		   // These tasks will be implemented later
-		   {
-		       Name:        "request_alliance_help",
-		       Priority:    150,  // Very highest priority
-		       CooldownSec: 0,    // No cooldown
-		       Handler:     actions.RequestAllianceHelp,
-		   },
-		   {
-		       Name:        "provide_alliance_help",
-		       Priority:    140,  // Very high priority
-		       CooldownSec: 0,    // No cooldown
-		       Handler:     actions.ProvideAllianceHelp,
-		   },
-		*/
+		{
+			Name:        "request_alliance_help",
+			Priority:    150, // Very highest priority
+			CooldownSec: 0,   // No cooldown
+			Handler:     actions.RequestAllianceHelp,
+		},
+		{
+			Name:        "provide_alliance_help",
+			Priority:    140, // Very high priority
+			CooldownSec: 0,   // No cooldown
+			Handler:     actions.ProvideAllianceHelp,
+		},
 		{
 			Name:        "process_build_order",
 			Priority:    95, // High priority, just below city hall
@@ -192,6 +200,55 @@ func (m *Manager) initializeTasks(instance *Instance) {
 		       Handler:     actions.CollectTavernChests,
 		   },
 		*/
+	}
+
+	// Optional tasks ported from the Python bots, enabled per instance in
+	// the config (see InstanceConfig).
+	if instance.Config.CollectResources {
+		instance.Tasks = append(instance.Tasks, common.Task{
+			Name:        "collect_resources",
+			Priority:    85,
+			CooldownSec: 300, // Collect at most every 5 minutes
+			Handler:     actions.CollectResources,
+		})
+	}
+	if instance.Config.FarmBarbarians {
+		instance.Tasks = append(instance.Tasks, common.Task{
+			Name:        "farm_barbarians",
+			Priority:    60,
+			CooldownSec: 120,
+			Config: common.TaskConfig{
+				BarbLevel: m.Config.Gameplay.BarbarianLevel,
+			},
+			Handler: actions.FarmBarbarians,
+		})
+	}
+	if instance.Config.GatherResources {
+		instance.Tasks = append(instance.Tasks, common.Task{
+			Name:        "gather_resources",
+			Priority:    55,
+			CooldownSec: 120,
+			Config: common.TaskConfig{
+				GatherResourceType: m.Config.Gameplay.GatherResourceType,
+			},
+			Handler: actions.GatherResources,
+		})
+	}
+	if instance.Config.ProduceMaterials {
+		instance.Tasks = append(instance.Tasks, common.Task{
+			Name:        "produce_materials",
+			Priority:    50,
+			CooldownSec: 1800, // Check every 30 minutes
+			Handler:     actions.ProduceMaterials,
+		})
+	}
+	if instance.Config.BuyMysteryMerchant {
+		instance.Tasks = append(instance.Tasks, common.Task{
+			Name:        "mystery_merchant",
+			Priority:    45,
+			CooldownSec: 1800, // Check every 30 minutes
+			Handler:     actions.BuyFromMysteryMerchant,
+		})
 	}
 }
 
@@ -422,6 +479,15 @@ func (m *Manager) RunGameplayIteration(instance *Instance) {
 		return
 	}
 
+	// Captcha guard (ported pattern from OSROKBOT / Rise-of-Kingdoms-Bot):
+	// if a verification screen is showing, pause and let a human solve it
+	// instead of blindly continuing to tap.
+	if instance.Config.EnableCaptchaGuard && actions.IsVerificationScreen(detections) {
+		actions.LogCaptchaPause(instance.ID)
+		m.Pause()
+		return
+	}
+
 	for _, det := range detections {
 		if det.Class == "in_build" && det.Confidence > common.MinConfidence {
 			log.Printf("[%s] Detected we're in build menu, using escape key to exit...", instance.ID)
@@ -486,7 +552,7 @@ func (m *Manager) RunGameplayIteration(instance *Instance) {
 
 				// Tasks that work in field view:
 				switch task.Name {
-				case "manage_scouts", "farm_barbarians", "challenge_barbarians", "return_to_city":
+				case "manage_scouts", "farm_barbarians", "gather_resources", "challenge_barbarians", "return_to_city":
 					isFieldTask = true
 				}
 

@@ -40,6 +40,12 @@ type InstanceConfig struct {
 	ClaimQuests                bool   `json:"claim_quests"`
 	ClaimOnlyMainQuest         bool   `json:"claim_only_main_quest"`
 	EnableScoutMicromanagement bool   `json:"enable_scout_micromanagement"`
+	CollectResources           bool   `json:"collect_resources"`
+	FarmBarbarians             bool   `json:"farm_barbarians"`
+	GatherResources            bool   `json:"gather_resources"`
+	ProduceMaterials           bool   `json:"produce_materials"`
+	BuyMysteryMerchant         bool   `json:"buy_mystery_merchant"`
+	EnableCaptchaGuard         bool   `json:"enable_captcha_guard"`
 }
 
 // GameplayConfig contains gameplay settings
@@ -52,6 +58,8 @@ type GameplayConfig struct {
 	ResearchPath       []string       `json:"research_path"`
 	BuildingLevels     map[string]int `json:"building_levels"`
 	TroopLevels        map[string]int `json:"troop_levels"`
+	BarbarianLevel     int            `json:"barbarian_level"`
+	GatherResourceType string         `json:"gather_resource_type"`
 }
 
 // LoadConfig loads the configuration from a JSON file
@@ -93,6 +101,14 @@ func LoadConfig(filepath string) (*Config, error) {
 			"cavalry":  0,
 			"siege":    0,
 		}
+	}
+
+	if config.Gameplay.BarbarianLevel == 0 {
+		config.Gameplay.BarbarianLevel = 1 // Default to the lowest barbarian level
+	}
+
+	if config.Gameplay.GatherResourceType == "" {
+		config.Gameplay.GatherResourceType = "any" // Gather from any visible resource node
 	}
 
 	// Validate required fields

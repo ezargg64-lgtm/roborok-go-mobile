@@ -9,6 +9,30 @@
   - Kotlin sources: `android-app/app/src/main/java/`
   - Equivalent Java sources used for the manual (Gradle-free) build: `android-app/manual-src/`
   - Prebuilt APK: see the GitHub **Releases** page.
+- **Daily-task features ported from two Python bots** (see Credits): collecting, alliance help, world-map gathering, barbarian farming, a captcha guard, plus materials production and mystery merchant wired in behind config flags. All flows were re-implemented with Roboflow detections — no Python, no template matching.
+
+### Ported features & config flags
+
+Per-instance flags (under `instances.<name>` in `config.json`):
+
+| Flag | Feature | Notes |
+| --- | --- | --- |
+| `collect_resources` | Collect finished resources/troops from city buildings (farm, lumber mill, quarry, goldmine, barracks, ranges, stable, siege workshop, alliance center) | Every 5 min |
+| `farm_barbarians` | Attack barbarians found on the world map and dispatch a march | Target level via `gameplay.barbarian_level` (see limitations) |
+| `gather_resources` | Send a march to gather from a visible resource node (`gold` prefers goldmine nodes) | Resource type via `gameplay.gather_resource_type`: `food` / `wood` / `stone` / `gold` / `any` |
+| `produce_materials` | Material production at the blacksmith | ⚠️ Waiting on detection classes (see limitations) |
+| `buy_mystery_merchant` | Buy resource-priced offers at the mystery merchant | ⚠️ Waiting on detection classes (see limitations) |
+| `enable_captcha_guard` | Pause the bot and log clearly when a verification/captcha screen is detected, so a human can solve it | No paid solver APIs |
+
+Alliance help (request + provide) is always on: it fires only when the game shows the `alliance_help_available` / `alliance_help_requested` indicators.
+
+**Current limitations** — the Roboflow gameplay model has no classes yet for: the map search panel (resource/barbarian tabs, level +/-, search button), the popup Gather/Attack buttons, the blacksmith & material icons, the mystery merchant icon & buy buttons, alliance gift claim buttons, and the verification screens. The affected steps are marked `TODO(detection)` in the code; the tasks are structured so they start working once those classes are trained into the model.
+
+## Credits
+
+- Original bot, Roboflow models and training data: [jnesss/roborok-go](https://github.com/jnesss/roborok-go)
+- Collecting, alliance, gathering, barbarians, materials, mystery merchant and verification flows adapted from [ndhao164/Rise-of-Kingdoms-Bot](https://github.com/ndhao164/Rise-of-Kingdoms-Bot) (MIT)
+- Farm state machines and the captcha pause-and-notify pattern adapted from [GabrielAgrela/OSROKBOT](https://github.com/GabrielAgrela/OSROKBOT) (MIT)
 
 ## Requirements
 

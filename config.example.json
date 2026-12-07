@@ -13,7 +13,13 @@
       "preferred_civilization": "china",
       "claim_quests": true,
       "claim_only_main_quest": false,
-      "enable_scout_micromanagement": true
+      "enable_scout_micromanagement": true,
+      "collect_resources": true,
+      "farm_barbarians": false,
+      "gather_resources": false,
+      "produce_materials": false,
+      "buy_mystery_merchant": false,
+      "enable_captcha_guard": true
     }
   },
   "gameplay": {
@@ -44,6 +50,8 @@
       "archers": 0,
       "cavalry": 0,
       "siege": 0
-    }
+    },
+    "barbarian_level": 1,
+    "gather_resource_type": "any"
   }
 }

@@ -43,6 +43,9 @@ type TaskConfig struct {
 	BarbLevel         int    // Barbarian level to target
 	AllianceName      string // Preferred alliance to join
 	UseRandomAlliance bool   // Join a random alliance if preferred not found
+
+	// Gathering related configurations
+	GatherResourceType string // Resource to gather: "food", "wood", "stone", "gold", or "any"
 }
 
 // DetectionRequirement defines what detection classes are needed for a task

@@ -1,176 +1,131 @@
-# RoboRok-Go Mobile — Rise of Kingdoms bot that runs on your phone
+# RoboRok Go Mobile
 
-> **Fork of [jnesss/roborok-go](https://github.com/jnesss/roborok-go)** (Apache-2.0). All credit for the original bot, its Roboflow models and training data goes to the upstream author. This fork ports it from BlueStacks/emulator to a **real Android phone**.
+**Open-source automation for Rise of Kingdoms — Android, Shizuku, Go vision engine.**
 
-## What changed in this fork
-
-- **On-device mode for the Go core** — set `"adb_path": "local"` in the config and the bot runs its shell commands (`input tap`, `screencap`, `am`, `monkey`) directly on the phone instead of through a host PC's ADB. The original ADB mode is unchanged. See `config.mobile.example.json`.
-- **Android APK wrapper** (`android-app/`) — a thin app that bundles the Go binary (arm64) and launches it with shell-level privileges via **[Shizuku](https://github.com/RikkaApps/Shizuku)** (no root). Its settings screen (Koneksi / Vision / Fitur / Pengaturan / Bot sections) lets you pick the vision provider (Roboflow / Gemini / Hybrid), enter the API keys, flip every per-instance feature flag with switches, and set the barbarian level and gathering resource type — all values persist in SharedPreferences, so nothing has to be re-entered or hand-edited in config files.
-  - Kotlin sources: `android-app/app/src/main/java/`
-  - Equivalent Java sources used for the manual (Gradle-free) build: `android-app/manual-src/`
-  - Prebuilt APK: see the GitHub **Releases** page.
-- **Daily-task features ported from two Python bots** (see Credits): collecting, alliance help, alliance gifts & technology donation, world-map gathering, barbarian farming, materials production, mystery merchant, and a captcha guard.
-- **Hybrid vision** — Roboflow detections remain the primary "eyes", and a **local template-matching layer** (pure Go, normalized cross-correlation, no OpenCV/cgo) covers the UI elements the Roboflow model has no classes for: the map search panel, the popup Gather/Attack buttons, the blacksmith production button, the mystery merchant, alliance gift claims, and the verification screens. Templates live in `internal/vision/templates/` (captured at 1280x720 by the source project — matching is single-scale, so it works best near that resolution).
-- **Pluggable AI vision provider** (`global.vision_provider`: `roboflow` | `gemini` | `hybrid`) — gameplay detection can run on Google Gemini instead of (or alongside) Roboflow: `gemini` asks Gemini to locate the same gameplay classes, `hybrid` runs Roboflow first and asks Gemini only for the labels Roboflow missed. Needs a free Gemini API key from [Google AI Studio](https://aistudio.google.com/app/apikey) in `global.gemini_api_key` (model configurable via `global.gemini_model`, default `gemini-2.5-flash`). The tutorial flow always stays on Roboflow. In the app, the provider and both API keys are set in the **Vision** section.
-
-### Ported features & config flags
-
-Per-instance flags (under `instances.<name>` in `config.json`):
-
-| Flag | Feature | Notes |
-| --- | --- | --- |
-| `collect_resources` | Collect finished resources/troops from city buildings (farm, lumber mill, quarry, goldmine, barracks, ranges, stable, siege workshop, alliance center) | Every 5 min |
-| `farm_barbarians` | Attack barbarians and dispatch a march — primary flow drives the map search panel with templates (level via `gameplay.barbarian_level`), with on-map Roboflow detection as fallback | Target level via `gameplay.barbarian_level` |
-| `gather_resources` | Send a march to gather from a visible resource node (`gold` prefers goldmine nodes); the popup Gather button is template-matched | Resource type via `gameplay.gather_resource_type`: `food` / `wood` / `stone` / `gold` / `any` |
-| `produce_materials` | Material production at the blacksmith (production button template-matched; produces a balanced batch of all four materials) | Needs the blacksmith position recorded in state, or its panel already open (see limitations) |
-| `buy_mystery_merchant` | Buy resource-priced offers at the mystery merchant (food/wood buttons template-matched, free refresh included; gem offers are never tapped) | Every 30 min |
-| `enable_captcha_guard` | Pause the bot and log clearly when a verification/captcha screen is detected (template-matched), so a human can solve it | No paid solver APIs |
-
-Alliance help (request + provide) is always on: it fires only when the game shows the `alliance_help_available` / `alliance_help_requested` indicators. Alliance gift claiming and technology donation are also always on, on a 30-minute cooldown, following the source bot's menu flows.
-
-**Current limitations**
-- Template matching is **single-scale**: the templates were captured at 1280x720, so scores drop on very different resolutions (Roboflow detections are unaffected). The affected steps are the template-driven ones listed above.
-- Materials production needs the blacksmith's position: the gameplay model has no blacksmith class and the source bot's one-time grid-scan + OCR building discovery is not ported, so until a position is recorded in the instance state the task only runs when the blacksmith panel is already open. Without OCR, the source's "produce the scarcest material" choice is replaced by a balanced batch of all four materials.
-- Gathering still picks nodes from Roboflow detections (only gold is distinguishable); the source's OCR-driven scarcest-resource choice and search-panel type/level selection for all types are not ported yet.
-- Barbarian battle-result tracking (victory/defeat mail, hold position, AP recovery) is not reproduced; the templates for it are embedded but unused so far.
-- Remaining gaps are marked `TODO(detection)` / `TODO(captcha)` in the code.
-
-## Credits
-
-- Original bot, Roboflow models and training data: [jnesss/roborok-go](https://github.com/jnesss/roborok-go)
-- Collecting, alliance, gathering, barbarians, materials, mystery merchant and verification flows adapted from [ndhao164/Rise-of-Kingdoms-Bot](https://github.com/ndhao164/Rise-of-Kingdoms-Bot) (MIT). The UI template images in `internal/vision/templates/` also come from that project (MIT) — see the NOTICE file there.
-- Farm state machines and the captcha pause-and-notify pattern adapted from [GabrielAgrela/OSROKBOT](https://github.com/GabrielAgrela/OSROKBOT) (MIT)
-
-## Requirements
-
-- Android phone (arm64), Rise of Kingdoms installed
-- [Shizuku](https://github.com/RikkaApps/Shizuku) installed and activated (wireless debugging works)
-- A free [Roboflow](https://roboflow.com) account + API key — the upstream models/datasets are public on Roboflow Universe (`rok_tutorial`, `rok_gameplay`), so no training is needed; fork the dataset and train in one click if you want your own copy.
-
-## Build the Go binary for Android
-
-```
-CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags "-s -w" \
-  -o android-app/app/src/main/jniLibs/arm64-v8a/libroborok.so .
-```
-
-Then build `android-app/` with Android Studio/Gradle as usual.
-
-## License
-
-Apache-2.0, same as upstream — see `LICENSE`.
+Repo: `github.com/ezargg64-lgtm/roborok-go-mobile`
+Latest release: **v0.8.2**
 
 ---
 
-# RoboRok: Rise of Kingdoms Automation with Roboflow Vision AI
+## Status: Open & Stuck — Contributions Welcome
 
-A sophisticated automation system that uses Roboflow's computer vision capabilities to intelligently play Rise of Kingdoms. This project demonstrates integration of computer vision AI with game automation.
+This project is open-source and functional in several areas, but development has hit a wall on a few core features. We are publishing the current state honestly and inviting contributors to help push it forward.
 
-![RoboRok in action](images/detecting2.png)
+**What works (verified in build/connection layer):**
+- Shizuku connection without root
+- Vision modes: Roboflow, Gemini, Hybrid
+- Local template matching (locked to 1280×720)
+- Gather resource on map + collect city resource
+- Farm barbarians (level configurable)
+- Alliance help, claim alliance gifts, donate technology
+- Produce material (blacksmith position must be recorded manually)
+- Mystery Merchant (food/wood only, max 3× per session)
+- Captcha detection → bot pauses automatically (no auto-solve by design)
+- Floating overlay + mini panel
+- Settings UI: 9 feature toggles, barbarian level, gather type
 
-## 🚀 Quickstart Guide (5 Minutes)
+**What is stuck / missing:**
+- Auto-upgrade buildings / City Hall rush (state machine exists since v0.8.0, but full in-game cycle not yet proven on device; priority queue and second builder not implemented)
+- Auto-research in Academy (no working reference found; must be designed from scratch)
+- Auto-training troops (reference exists in fork ndhao164, not yet ported)
+- Speedup & resource pack manager
+- Expedition / Path of Vengeance (reference exists, not ported)
+- Commander level-up + tavern chest opening (reference exists, not ported)
+- Auto-claim event milestones, daily quests, VIP chest (reference exists, not ported)
+- Auto-locate blacksmith
+- Resource type/level selection in gather panel (partial; except gold)
+- Lyceum (requires OCR; Gemini vision planned)
+- Lost Canyon & Sunset Canyon (reference exists, not ported)
+- Gather Gem (stub in original bot too)
+- War mail tracking + AP recovery for barbarians (templates embedded, flow not wired)
+- Multi-scale template matching (currently locked to 1280×720)
+- Tutorial flow for new accounts verified in APK (original bot has it, not proven in our build)
 
-1. **Prerequisites:**
-   - Go 1.16+
-   - BlueStacks emulator
-   - ADB tools
-   - Roboflow account
+**Honest note:** The "what works" list is verified at build and connection level. Reports of the bot actually operating inside the game from your phone have not yet been confirmed — that is the first thing to test when you press Start.
 
-2. **Setup:**
-   ```bash
-   # Clone the repository
-   git clone https://github.com/jnesss/roborok.git
-   cd roborok
+---
 
-   # Configure your environment
-   cp config.example.json config.json
-   # Edit config.json with your Roboflow API key and device ID
-   
-   # Build the application
-   go build
-   ```
+## Why This Project Exists
 
-3. **Run:**
-   ```bash
-   ./roborok
-   ```
+We wanted a mobile-native Rise of Kingdoms automation tool that runs on Android via Shizuku, without root, without emulators, and with a Go-based vision engine. The architecture separates:
 
-Watch the [demo video](https://www.youtube.com/watch?v=Z8XkNGI6F4w) to see it in action (9 minutes)!
+- **Vision** (Gemini / Roboflow / local template matching)
+- **State machine** (decision logic)
+- **Action layer** (Shizuku `input tap`, screenshot)
 
-## 🔍 Project Overview
+This separation makes it possible to extend the bot without rewriting everything. But some features require in-game validation and reference implementations that we haven't been able to complete alone.
 
-RoboRok connects Roboflow's powerful computer vision with ADB commands to automate gameplay in Rise of Kingdoms. This initial version automates:
+---
 
-- The tutorial sequence with civilization selection
-- Resource gathering and building placement
-- Early game optimization
+## How to Contribute
 
-### System Architecture
+We need help in several areas. If you have experience with any of these, please open an issue or submit a pull request.
 
-```
-┌─────────────────┐     ┌───────────────┐     ┌────────────────┐
-│                 │     │               │     │                │
-│ Vision System   │────▶│ Game State    │────▶│ Action System  │
-│ (Roboflow API)  │     │ Management    │     │ (ADB Commands) │
-│                 │     │               │     │                │
-└─────────────────┘     └───────────────┘     └────────────────┘
-```
+**1. In-game validation**
+- Run v0.8.2 on your device, press Start, and report what happens.
+- Share logs, screenshots, or state transitions.
+- Help us prove the upgrade cycle works end-to-end.
 
-## 🧠 Computer Vision Integration
+**2. Porting reference logic**
+- The fork `ndhao164/Rise-of-Kingdoms-Bot` has working references for: Training, ClaimQuests, ClaimVip, Items, Tavern, Expedition, Canyon, Scout, LocateBuildings.
+- Porting these to our Go action layer would unlock several stuck features.
 
-RoboRok uses two distinct Roboflow models:
+**3. Designing from scratch**
+- Auto-upgrade priority queue + second builder management.
+- Auto-research order (verified: Masonry → Writing → Engineering, not the reverse).
+- Power tracking + Glory of Battle milestone claiming.
 
-1. **Tutorial Detection Model** - Identifies UI elements during the initial, laborious ROK tutorial
-2. **Gameplay Detection Model** - Recognizes buildings, resources, and game state during regular game play
+**4. Vision improvements**
+- Multi-scale template matching in pure Go (resize template + NCC at multiple scales).
+- OCR via Gemini for Lyceum and power reading.
 
-[Learn more about the models and training data](./TRAINING_DATA.md)
+**5. Stability**
+- Crash recovery (relaunch game if it closes).
+- Session scheduling for battery saving.
+- Telegram notifications for milestones/captcha/errors.
 
-## 🎮 RoboRok in Action
+**6. Documentation**
+- Improve setup guides.
+- Document verified workflows.
+- Translate instructions.
 
-### Tutorial Automation
-![Tutorial Detection](images/detecting2.png)
-The system precisely identifies tutorial elements with high confidence scores (often >95%), ensuring reliable automation of the tedious tutorial sequence.
+---
 
-### Gameplay Analysis
-![Gameplay Detection](images/detecting3.png)
-During normal gameplay, RoboRok analyzes the screen to detect multiple game elements simultaneously, enabling intelligent decision-making.
+## Technical Constraints (Important for Contributors)
 
-### Console Interface
-![Command Interface](images/running.png)
-The intuitive command interface lets you control the automation in real-time.
+- APK is built manually **without Gradle**.
+- Vision engine is a **pure Go binary** — no cgo, no native libraries.
+- Shizuku is used for action execution (no root).
+- Gemini is the primary OCR/vision path; local template matching is secondary.
+- Incompatible: gocv, PP-OCR/ONNX, TouchMux, Gradle/AAR dependencies.
 
-## ⚙️ Features
+If your contribution requires native libraries or Gradle, it won't fit the current architecture. But ideas and algorithms (like multi-scale matching) are welcome.
 
-- **Computer Vision Integration:** Uses Roboflow's vision AI to detect game elements and make decisions
-- **Multi-Instance Management:** Control multiple game instances with a single application
-- **Tutorial Automation:** Automatically completes the tutorial with your preferred civilization
-- **Building Optimization:** Smart building placement and upgrade sequencing
-- **Resource Management:** Efficiently harvests resources and completes tasks (coming soon..)
+---
 
-## 🛠️ Technical Details
+## Getting Started
 
-RoboRok is built with Go and follows a modular architecture:
+1. Download the latest release: `v0.8.2`
+2. Enable Shizuku on your Android device.
+3. Fill in your Gemini API key in the Vision settings.
+4. Turn on the feature toggles you want to test.
+5. Press Start and observe.
+6. Report back with logs or issues.
 
-- **Instance Manager:** Coordinates multiple game instances
-- **Vision System:** Integrates with Roboflow for visual recognition
-- **Action System:** Implements game actions (upgrading, training, etc.)
-- **State Management:** Tracks and persists game state
+---
 
-## 📊 Results
+## License
 
-The system successfully automates the early game with high reliability:
-- Tutorial completion: 95% success rate
-- Initial city tree clearing rate: 80% success rate
-- Building placement accuracy up to City Hall level 5: 60% success rate (improving quickly though!)
+This project is open-source. See the LICENSE file in the repository.
 
-## 🔧 Setup and Configuration
+---
 
-See the [detailed setup guide](./SETUP.md) for complete installation instructions.
+## Acknowledgments
 
-## 🧪 Training Your Own Models
+- Fork `ndhao164/Rise-of-Kingdoms-Bot` for reference implementations.
+- The open-source community for state machine patterns and automation ideas.
+- Everyone who tests and reports back — your feedback is what keeps this moving.
 
-You can train your own computer vision model for RoboRok! Roboflow is awesome! You'll love using it! Follow our [training guide](./TRAINING_DATA.md).
+---
 
-## 📝 License
-
-This project is licensed under the Apache 2.0 License - see the [LICENSE](LICENSE) file for details.
+**This project is stuck on a few core features. If you can help, please open an issue. Every contribution matters.**

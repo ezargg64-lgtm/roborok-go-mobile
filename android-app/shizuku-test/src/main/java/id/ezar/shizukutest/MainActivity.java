@@ -9,16 +9,21 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
+import moe.shizuku.server.IRemoteProcess;
+import moe.shizuku.server.IShizukuService;
 import rikka.shizuku.Shizuku;
 
 /**
@@ -34,6 +39,11 @@ import rikka.shizuku.Shizuku;
  *      (daemon=false, processNameSuffix="bot", debuggable=false,
  *      version=1), waiting up to 35 s for onServiceConnected
  *   6. a remote identity() + echo() call, logged verbatim
+ *   7. the newProcess road: IShizukuService.newProcess({"id"}, null, null)
+ *      via the public Shizuku.getBinder() (Shizuku.newProcess itself is
+ *      private in API 13.1.5), logging stdout and the exit code. Runs
+ *      after step 6, or right after the step-5 timeout — the whole point
+ *      is that it must work even where the user-service road is dead.
  *
  * The server-side start timeout is 30 s and an expired start is dropped
  * silently (the record removes itself without any callback), so the
@@ -59,6 +69,7 @@ public class MainActivity extends Activity {
     private volatile boolean permissionCallbackFired;
     private volatile int permissionGrantResult;
     private volatile boolean connectedFired;
+    private volatile boolean step7Ran;
 
     private final Shizuku.OnBinderReceivedListener binderListener =
             () -> binderListenerFired = true;
@@ -155,6 +166,7 @@ public class MainActivity extends Activity {
         connectedFired = false;
         permissionCallbackFired = false;
         binderListenerFired = false;
+        step7Ran = false;
         echoService = null;
         testStartMs = System.currentTimeMillis();
         logView.setText("");
@@ -297,7 +309,9 @@ public class MainActivity extends Activity {
                             + "service (server -> app_process -> kirim binder balik "
                             + "lewat aplikasi Shizuku), bukan di izin dan bukan di "
                             + "langkah bind di aplikasi ini.");
-                    finishTest();
+                    log("Lanjut ke langkah 7: tes jalur newProcess, yang tidak "
+                            + "memakai putaran start user service sama sekali.");
+                    step7NewProcess();
                 });
     }
 
@@ -319,8 +333,88 @@ public class MainActivity extends Activity {
                     + "trivial dengan kontrak resmi bisa bind dan menjawab. "
                     + "Kalau RoboRok tetap tidak bisa, masalahnya ada di service "
                     + "atau konfigurasi RoboRok sendiri, bukan di Shizuku/HP.");
+            step7NewProcess();
+        }).start();
+    }
+
+    /**
+     * Step 7 — the newProcess road. Shizuku.newProcess is private static
+     * in API 13.1.5 (deprecated, "planned to be removed from Shizuku API
+     * 14"), so this calls the identical service method through the
+     * public Shizuku.getBinder(): IShizukuService.newProcess makes the
+     * SERVER run the command as shell uid — no app_process start, no
+     * sendBinder round-trip through the manager app. It needs only the
+     * binder + permission proven in steps 1-4, and it must fail fast
+     * and loud: every call here is a direct binder call with no waits.
+     */
+    private void step7NewProcess() {
+        if (step7Ran) {
+            finishTest();
+            return;
+        }
+        step7Ran = true;
+        new Thread(() -> {
+            try {
+                IBinder binder = Shizuku.getBinder();
+                if (binder == null) {
+                    log("7. Shizuku.getBinder() = null. Jalur newProcess tidak "
+                            + "bisa dites tanpa binder.");
+                    finishTest();
+                    return;
+                }
+                IShizukuService service = IShizukuService.Stub.asInterface(binder);
+                IRemoteProcess process = service.newProcess(
+                        new String[]{"id"}, null, null);
+                if (process == null) {
+                    log("7. IShizukuService.newProcess mengembalikan null.");
+                    finishTest();
+                    return;
+                }
+                // "id" prints a single line and exits; drain stdout to
+                // EOF first, then the exit code, then stderr (kept
+                // separate so a chatty stderr can never block stdout).
+                String stdout = readFully(
+                        new ParcelFileDescriptor.AutoCloseInputStream(
+                                process.getInputStream()));
+                int exitCode = process.waitFor();
+                String stderr = readFully(
+                        new ParcelFileDescriptor.AutoCloseInputStream(
+                                process.getErrorStream()));
+                log("7. newProcess({\"id\"}, null, null) stdout: "
+                        + stdout.trim());
+                if (!stderr.trim().isEmpty()) {
+                    log("7. newProcess stderr: " + stderr.trim());
+                }
+                log("7. newProcess exit code: " + exitCode);
+                if (exitCode == 0 && stdout.contains("uid=2000")) {
+                    log("KESIMPULAN AKHIR: jalur newProcess HIDUP di HP ini — "
+                            + "server menjalankan perintah sebagai shell "
+                            + "(uid 2000). Transport inilah yang akan dipakai "
+                            + "RoboRok mulai v0.7.0.");
+                } else {
+                    log("KESIMPULAN AKHIR: newProcess jalan tapi hasilnya di "
+                            + "luar dugaan (lihat stdout/exit code di atas).");
+                }
+            } catch (Throwable e) {
+                log("7. newProcess melempar: " + describe(e));
+                log("KESIMPULAN AKHIR: jalur newProcess JUGA gagal di HP ini. "
+                        + "Lihat exception di atas — ini kegagalan langsung "
+                        + "dari server, bukan timeout diam-diam.");
+            }
             finishTest();
         }).start();
+    }
+
+    private static String readFully(InputStream in) throws java.io.IOException {
+        try (InputStream stream = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = stream.read(buffer)) != -1) {
+                out.write(buffer, 0, n);
+            }
+            return out.toString(StandardCharsets.UTF_8.name());
+        }
     }
 
     private void finishTest() {

@@ -4,7 +4,7 @@
 # artifact set, same toolchain, same signing keystore, minus the Go
 # binary and the fonts. Adds equivalents of check-dex.sh and
 # check-manifest.sh adapted to the test package.
-# Usage: bash build-test-apk.sh
+# Usage: bash build-test-apk.sh [versionCode] [versionName]
 set -euo pipefail
 
 export JAVA_HOME="$HOME/.local/jdk"
@@ -65,10 +65,12 @@ cd "$WORK/classes" && jar cf "$WORK/app-classes.jar" . && cd "$WORK"
 ls -la "$WORK/dex"
 
 echo "== 5. aapt2 link =="
+VERSION_CODE="${1:-2}"
+VERSION_NAME="${2:-1.1}"
 "$BT/aapt2" link -o "$WORK/base.apk" -I "$ANDROID_JAR" \
   --manifest "$SRC/AndroidManifest.xml" \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 1 --version-name 1.0
+  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
 
 echo "== 6. Pack dex, align, sign =="
 cd "$WORK"

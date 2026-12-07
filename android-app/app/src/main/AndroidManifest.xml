@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Merged from the Shizuku provider AAR manifest under Gradle. The
+         Shizuku server uses this permission plus the V3_SUPPORT meta-data
+         below to discover client apps; without them the binder is never
+         delivered and the app never appears in Shizuku's app list. -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -11,6 +16,15 @@
         android:label="RoboRok"
         android:extractNativeLibs="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <!-- Merged from the Shizuku provider AAR manifest under Gradle.
+             The Shizuku server scans installed apps for this meta-data to
+             find V3 clients, then calls their ShizukuProvider to deliver
+             the binder. Missing in v0.5.2 and earlier, which is why the
+             binder never arrived and Shizuku always showed inactive. -->
+        <meta-data
+            android:name="moe.shizuku.client.V3_SUPPORT"
+            android:value="true" />
 
         <activity
             android:name=".MainActivity"

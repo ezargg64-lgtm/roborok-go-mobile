@@ -4,8 +4,8 @@
 # Usage: bash build-apk.sh [versionCode] [versionName]
 set -euo pipefail
 
-VERSION_CODE="${1:-7}"
-VERSION_NAME="${2:-0.5.2}"
+VERSION_CODE="${1:-8}"
+VERSION_NAME="${2:-0.5.3}"
 
 export JAVA_HOME="$HOME/.local/jdk"
 export PATH="$JAVA_HOME/bin:$HOME/.local/go/bin:$PATH"
@@ -119,5 +119,8 @@ ls -la "$REPO/RoboRok.apk"
 
 echo "== 10. Dex completeness check =="
 BT="$BT" bash "$REPO/android-app/manual-build/check-dex.sh" "$REPO/RoboRok.apk"
+
+echo "== 11. Manifest completeness check =="
+BT="$BT" bash "$REPO/android-app/manual-build/check-manifest.sh" "$REPO/RoboRok.apk"
 
 echo "BUILD OK: $REPO/RoboRok.apk (v$VERSION_NAME, code $VERSION_CODE)"

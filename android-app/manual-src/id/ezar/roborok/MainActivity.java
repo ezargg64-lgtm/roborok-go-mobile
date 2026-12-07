@@ -108,6 +108,23 @@ public class MainActivity extends Activity {
                 }
             };
 
+    // Fires the moment the Shizuku server hands this process its binder
+    // (e.g. Shizuku was started after RoboRok). Only updates the status
+    // text; connecting still happens via the "Hubungkan Shizuku" button.
+    private final Shizuku.OnBinderReceivedListener binderReceivedListener = () ->
+            handler.post(() -> {
+                if (service == null) {
+                    shizukuStatusView.setText("Shizuku: aktif — tekan Hubungkan Shizuku");
+                }
+            });
+
+    private final Shizuku.OnBinderDeadListener binderDeadListener = () ->
+            handler.post(() -> {
+                if (service == null) {
+                    shizukuStatusView.setText("Shizuku: belum aktif");
+                }
+            });
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -259,6 +276,8 @@ public class MainActivity extends Activity {
         attachSaveListeners();
         try {
             Shizuku.addRequestPermissionResultListener(permissionListener);
+            Shizuku.addBinderReceivedListener(binderReceivedListener);
+            Shizuku.addBinderDeadListener(binderDeadListener);
         } catch (Throwable ignored) {
             // Shizuku bookkeeping must never crash the launch.
         }
@@ -278,6 +297,22 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateOverlayStatus();
+        refreshShizukuBinderStatus();
+    }
+
+    // Re-read the binder state every time the screen comes back, so the
+    // status text catches up if Shizuku started while we were away.
+    private void refreshShizukuBinderStatus() {
+        if (service != null) return; // user service already bound
+        try {
+            if (Shizuku.pingBinder()) {
+                shizukuStatusView.setText("Shizuku: aktif — tekan Hubungkan Shizuku");
+            } else {
+                shizukuStatusView.setText("Shizuku: belum aktif");
+            }
+        } catch (Throwable ignored) {
+            // Status text only; never let Shizuku break onResume.
+        }
     }
 
     @Override
@@ -290,6 +325,8 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         try {
             Shizuku.removeRequestPermissionResultListener(permissionListener);
+            Shizuku.removeBinderReceivedListener(binderReceivedListener);
+            Shizuku.removeBinderDeadListener(binderDeadListener);
         } catch (Throwable ignored) {
         }
         super.onDestroy();

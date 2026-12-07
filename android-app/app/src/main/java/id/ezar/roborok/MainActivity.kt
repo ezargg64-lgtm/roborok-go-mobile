@@ -101,6 +101,25 @@ class MainActivity : Activity() {
         }
     }
 
+    // Fires the moment the Shizuku server hands this process its binder
+    // (e.g. Shizuku was started after RoboRok). Only updates the status
+    // text; connecting still happens via the "Hubungkan Shizuku" button.
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        handler.post {
+            if (service == null) {
+                shizukuStatusView.text = "Shizuku: aktif — tekan Hubungkan Shizuku"
+            }
+        }
+    }
+
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        handler.post {
+            if (service == null) {
+                shizukuStatusView.text = "Shizuku: belum aktif"
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -250,6 +269,8 @@ class MainActivity : Activity() {
         attachSaveListeners()
         try {
             Shizuku.addRequestPermissionResultListener(permissionListener)
+            Shizuku.addBinderReceivedListener(binderReceivedListener)
+            Shizuku.addBinderDeadListener(binderDeadListener)
         } catch (_: Throwable) {
             // Shizuku bookkeeping must never crash the launch.
         }
@@ -266,6 +287,22 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         updateOverlayStatus()
+        refreshShizukuBinderStatus()
+    }
+
+    // Re-read the binder state every time the screen comes back, so the
+    // status text catches up if Shizuku started while we were away.
+    private fun refreshShizukuBinderStatus() {
+        if (service != null) return // user service already bound
+        try {
+            shizukuStatusView.text = if (Shizuku.pingBinder()) {
+                "Shizuku: aktif — tekan Hubungkan Shizuku"
+            } else {
+                "Shizuku: belum aktif"
+            }
+        } catch (_: Throwable) {
+            // Status text only; never let Shizuku break onResume.
+        }
     }
 
     override fun onPause() {
@@ -276,6 +313,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         try {
             Shizuku.removeRequestPermissionResultListener(permissionListener)
+            Shizuku.removeBinderReceivedListener(binderReceivedListener)
+            Shizuku.removeBinderDeadListener(binderDeadListener)
         } catch (_: Throwable) {
         }
         super.onDestroy()

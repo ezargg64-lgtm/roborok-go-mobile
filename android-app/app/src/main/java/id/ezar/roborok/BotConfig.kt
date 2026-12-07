@@ -26,6 +26,7 @@ object BotConfig {
         "farm_barbarians" to true,
         "produce_materials" to true,
         "buy_mystery_merchant" to true,
+        "upgrade_buildings_enabled" to false,
         "enable_captcha_guard" to true
     )
 

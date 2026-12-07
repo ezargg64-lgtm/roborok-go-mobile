@@ -52,6 +52,7 @@ class MainActivity : Activity() {
             Feature("farm_barbarians", "Farm barbarian", true),
             Feature("produce_materials", "Produksi material (blacksmith)", true),
             Feature("buy_mystery_merchant", "Mystery merchant", true),
+            Feature("upgrade_buildings_enabled", "Upgrade bangunan otomatis", false),
             Feature("enable_captcha_guard", "Penjaga captcha (jeda otomatis)", true)
         )
     }

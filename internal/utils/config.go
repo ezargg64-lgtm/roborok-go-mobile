@@ -52,6 +52,7 @@ type InstanceConfig struct {
 	GatherResources            bool   `json:"gather_resources"`
 	ProduceMaterials           bool   `json:"produce_materials"`
 	BuyMysteryMerchant         bool   `json:"buy_mystery_merchant"`
+	UpgradeBuildings           bool   `json:"upgrade_buildings_enabled"`
 	EnableCaptchaGuard         bool   `json:"enable_captcha_guard"`
 }
 

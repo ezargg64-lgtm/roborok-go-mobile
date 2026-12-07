@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
             {"farm_barbarians", "Farm barbarian", true},
             {"produce_materials", "Produksi material (blacksmith)", true},
             {"buy_mystery_merchant", "Mystery merchant", true},
+            {"upgrade_buildings_enabled", "Upgrade bangunan otomatis", false},
             {"enable_captcha_guard", "Penjaga captcha (jeda otomatis)", true},
     };
 

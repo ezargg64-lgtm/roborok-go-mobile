@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
-	_ "image/png" // register PNG decoding for screenshots
+	"image/png"
 	"io"
 	"log"
 	"net/http"
@@ -235,6 +235,187 @@ func DetectWithGemini(screenshot []byte, apiKey, model string, labels []string) 
 		log.Printf("Gemini (%s) detected no objects", model)
 	}
 	return detections, nil
+}
+
+// askGemini sends a screenshot plus a free-form prompt to Gemini and
+// returns the model's raw text answer. It shares DetectWithGemini's
+// wire format but leaves the answer unparsed — callers that need a
+// specific JSON shape parse it tolerantly themselves.
+func askGemini(screenshot []byte, apiKey, model, prompt string) (string, error) {
+	if apiKey == "" {
+		return "", fmt.Errorf("gemini API key is empty (set gemini_api_key in config)")
+	}
+	if model == "" {
+		model = common.DefaultGeminiModel
+	}
+
+	imgData, mimeType := encodeForGemini(screenshot)
+
+	var reqBody geminiRequest
+	reqBody.Contents = append(reqBody.Contents, struct {
+		Parts []geminiPart `json:"parts"`
+	}{Parts: []geminiPart{
+		{InlineData: &geminiInlineData{MimeType: mimeType, Data: base64.StdEncoding.EncodeToString(imgData)}},
+		{Text: prompt},
+	}})
+	reqBody.GenerationConfig.ResponseMimeType = "application/json"
+	reqBody.GenerationConfig.Temperature = 0
+
+	payload, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", fmt.Errorf("failed to build Gemini request: %w", err)
+	}
+
+	url := fmt.Sprintf("%s/models/%s:generateContent", geminiAPIBaseURL, model)
+	req, err := http.NewRequest("POST", url, bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("failed to create Gemini request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-goog-api-key", apiKey)
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("failed to send Gemini request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("failed to read Gemini response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("gemini API error (status %d): %s", resp.StatusCode, truncateForLog(string(respBytes)))
+	}
+
+	var apiResp geminiResponse
+	if err := json.Unmarshal(respBytes, &apiResp); err != nil {
+		return "", fmt.Errorf("failed to parse Gemini response: %w", err)
+	}
+	if apiResp.Error != nil {
+		return "", fmt.Errorf("gemini API error: %s", apiResp.Error.Message)
+	}
+	if len(apiResp.Candidates) == 0 || len(apiResp.Candidates[0].Content.Parts) == 0 {
+		return "", nil
+	}
+
+	var text strings.Builder
+	for _, part := range apiResp.Candidates[0].Content.Parts {
+		text.WriteString(part.Text)
+	}
+	return text.String(), nil
+}
+
+// cropScreenshotRegion cuts the rectangle (x0,y0)-(x1,y1), in screenshot
+// pixels, out of a PNG screenshot and returns it re-encoded as PNG.
+// Coordinates are clamped to the image bounds.
+func cropScreenshotRegion(screenshot []byte, x0, y0, x1, y1 int) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(screenshot))
+	if err != nil {
+		return nil, fmt.Errorf("decoding screenshot for crop: %w", err)
+	}
+	b := img.Bounds()
+	if x0 < b.Min.X {
+		x0 = b.Min.X
+	}
+	if y0 < b.Min.Y {
+		y0 = b.Min.Y
+	}
+	if x1 > b.Max.X {
+		x1 = b.Max.X
+	}
+	if y1 > b.Max.Y {
+		y1 = b.Max.Y
+	}
+	if x1 <= x0 || y1 <= y0 {
+		return nil, fmt.Errorf("empty crop region (%d,%d)-(%d,%d)", x0, y0, x1, y1)
+	}
+	crop := image.NewRGBA(image.Rect(0, 0, x1-x0, y1-y0))
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			crop.Set(x-x0, y-y0, img.At(x, y))
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, crop); err != nil {
+		return nil, fmt.Errorf("encoding crop: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// ReadBuildingPanel reads the name and level of the building whose info
+// panel is open in the screenshot, using Gemini as an OCR substitute.
+//
+// The Python source bot read the panel title with Tesseract
+// (gui.get_windows_name over the title strip (305,68)-(975,100) in its
+// 1280x720 frame). This port crops a slightly wider title band from the
+// same area and asks Gemini to read it instead, returning the English
+// building name (e.g. "City Hall") and its level (0 when unreadable).
+// An empty name with a nil error means the panel title could not be
+// read; callers should treat the building as unidentified.
+func ReadBuildingPanel(screenshot []byte, apiKey, model string) (name string, level int, err error) {
+	width, height, err := ScreenshotSize(screenshot)
+	if err != nil {
+		return "", 0, fmt.Errorf("failed to read screenshot size: %w", err)
+	}
+
+	// Title band in the source bot's 1280x720 space, widened a little
+	// for context, scaled to the actual screenshot size.
+	sx := float64(width) / 1280.0
+	sy := float64(height) / 720.0
+	crop, err := cropScreenshotRegion(screenshot,
+		int(280*sx), int(55*sy), int(1000*sx), int(115*sy))
+	if err != nil {
+		return "", 0, err
+	}
+
+	const prompt = "This is a cropped screenshot of the title bar of a building info panel " +
+		"in the game Rise of Kingdoms. The title shows the building's level and name, " +
+		"for example \"Level 12 City Hall\". Read it and respond ONLY with a JSON object " +
+		"{\"name\": \"City Hall\", \"level\": 12} where name is the building name in English " +
+		"without the word \"Level\" and without the number. If the title cannot be read, " +
+		"respond with {\"name\": \"\", \"level\": 0}."
+
+	text, err := askGemini(crop, apiKey, model, prompt)
+	if err != nil {
+		return "", 0, err
+	}
+	return parseBuildingPanelJSON(text)
+}
+
+// parseBuildingPanelJSON tolerantly extracts {"name", "level"} from a
+// model answer: code fences are stripped, an embedded JSON object is
+// located when extra prose surrounds it, and level is accepted as a
+// number or a numeric string.
+func parseBuildingPanelJSON(text string) (string, int, error) {
+	text = stripCodeFence(strings.TrimSpace(text))
+	if text == "" {
+		return "", 0, nil
+	}
+	if start, end := strings.Index(text, "{"), strings.LastIndex(text, "}"); start >= 0 && end > start {
+		text = text[start : end+1]
+	}
+
+	var fields map[string]interface{}
+	if err := json.Unmarshal([]byte(text), &fields); err != nil {
+		return "", 0, fmt.Errorf("could not parse building panel JSON: %w", err)
+	}
+
+	name, _ := fields["name"].(string)
+	name = strings.TrimSpace(name)
+
+	level := 0
+	switch v := fields["level"].(type) {
+	case float64:
+		level = int(v)
+	case string:
+		fmt.Sscanf(strings.TrimSpace(v), "%d", &level)
+	}
+	if level < 0 {
+		level = 0
+	}
+	return name, level, nil
 }
 
 // CaptureAndDetectGemini mirrors CaptureAndDetect's capture step, but

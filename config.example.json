@@ -22,7 +22,8 @@
       "gather_resources": false,
       "produce_materials": true,
       "buy_mystery_merchant": true,
-      "enable_captcha_guard": true
+      "enable_captcha_guard": true,
+      "upgrade_buildings_enabled": false
     }
   },
   "gameplay": {

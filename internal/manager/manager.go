@@ -262,6 +262,14 @@ func (m *Manager) initializeTasks(instance *Instance) {
 			Handler:     actions.BuyFromMysteryMerchant,
 		})
 	}
+	if instance.Config.UpgradeBuildings {
+		instance.Tasks = append(instance.Tasks, common.Task{
+			Name:        "upgrade_building",
+			Priority:    70,
+			CooldownSec: 1200, // One upgrade cycle at most every 20 minutes
+			Handler:     actions.RunUpgradeBuildingTask,
+		})
+	}
 }
 
 // SaveInstanceStates saves all instance states to disk

@@ -28,6 +28,7 @@ public final class BotConfig {
             {"farm_barbarians", true},
             {"produce_materials", true},
             {"buy_mystery_merchant", true},
+            {"upgrade_buildings_enabled", false},
             {"enable_captcha_guard", true},
     };
 

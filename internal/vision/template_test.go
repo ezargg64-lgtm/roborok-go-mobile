@@ -111,7 +111,7 @@ func TestFindAllTemplatesFindsMultiple(t *testing.T) {
 
 func TestAllEmbeddedTemplatesLoad(t *testing.T) {
 	names := TemplateNames()
-	if len(names) != 20 {
-		t.Errorf("loaded %d templates, want 20: %v", len(names), names)
+	if len(names) != 23 {
+		t.Errorf("loaded %d templates, want 23: %v", len(names), names)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"roborok/internal/common"
+	"roborok/internal/utils"
 	"time"
 )
 
@@ -114,29 +115,38 @@ func SendToRoboflow(imageBytes []byte, apiKey, modelID string) (*RoboflowRespons
 	return &result, nil
 }
 
-// AnalyzeGameState analyzes the current game state and view
+// AnalyzeGameState analyzes the current game state and view.
+// Detection goes through the configured vision provider: with the
+// default "roboflow" provider the screenshot is sent to the Roboflow
+// model identified by apiKey/modelID exactly as before; "gemini" uses
+// Gemini for the gameplay labels instead; "hybrid" runs Roboflow and
+// tops up the labels it missed with Gemini.
 func AnalyzeGameState(
 	screenshot []byte,
 	apiKey string,
 	modelID string,
 ) (string, []common.Detection, error) {
-	// Send screenshot to Roboflow
-	resp, err := SendToRoboflow(screenshot, apiKey, modelID)
-	if err != nil {
-		return "", nil, fmt.Errorf("failed to analyze screenshot: %w", err)
-	}
-
-	// Convert response to detections
 	var detections []common.Detection
-	for _, pred := range resp.Predictions {
-		detections = append(detections, common.Detection{
-			Class:      pred.Class,
-			X:          pred.X,
-			Y:          pred.Y,
-			Width:      pred.Width,
-			Height:     pred.Height,
-			Confidence: pred.Confidence,
-		})
+	var err error
+
+	switch utils.GetVisionProvider() {
+	case common.VisionProviderGemini:
+		detections, err = DetectWithGemini(screenshot, utils.GetGeminiAPIKey(), utils.GetGeminiModel(), GameplayLabels)
+		if err != nil {
+			return "", nil, fmt.Errorf("failed to analyze screenshot: %w", err)
+		}
+	case common.VisionProviderHybrid:
+		resp, rerr := SendToRoboflow(screenshot, apiKey, modelID)
+		if rerr != nil {
+			return "", nil, fmt.Errorf("failed to analyze screenshot: %w", rerr)
+		}
+		detections = topUpWithGemini(screenshot, roboflowResponseToDetections(resp))
+	default:
+		resp, rerr := SendToRoboflow(screenshot, apiKey, modelID)
+		if rerr != nil {
+			return "", nil, fmt.Errorf("failed to analyze screenshot: %w", rerr)
+		}
+		detections = roboflowResponseToDetections(resp)
 	}
 
 	// Determine the view (city or map)

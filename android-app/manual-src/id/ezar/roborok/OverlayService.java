@@ -396,10 +396,20 @@ public class OverlayService extends Service {
                 return;
             }
         }
-        String key = prefs.getString("api_key", "").trim();
-        if (key.isEmpty() || key.equals("YOUR_API_KEY_HERE")) {
-            panelStatusView.setText("Isi Roboflow API key di aplikasi dulu.");
-            return;
+        // Required key depends on the vision provider, same as MainActivity.
+        String provider = prefs.getString("vision_provider", "roboflow");
+        if ("gemini".equals(provider)) {
+            String geminiKey = prefs.getString("gemini_api_key", "").trim();
+            if (geminiKey.isEmpty()) {
+                panelStatusView.setText("Isi Gemini API key di aplikasi dulu.");
+                return;
+            }
+        } else {
+            String key = prefs.getString("api_key", "").trim();
+            if (key.isEmpty() || key.equals("YOUR_API_KEY_HERE")) {
+                panelStatusView.setText("Isi Roboflow API key di aplikasi dulu.");
+                return;
+            }
         }
         String binaryPath = getApplicationInfo().nativeLibraryDir + "/libroborok.so";
         try {

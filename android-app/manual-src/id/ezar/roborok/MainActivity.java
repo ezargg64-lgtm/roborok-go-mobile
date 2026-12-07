@@ -41,6 +41,12 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "roborok_prefs";
     private static final String[] GATHER_TYPES = {"any", "food", "wood", "stone", "gold"};
 
+    // Vision providers from the Go core's GlobalConfig (vision_provider):
+    // display labels next to the config values they map to.
+    private static final String[] PROVIDER_VALUES = {"roboflow", "gemini", "hybrid"};
+    private static final String[] PROVIDER_LABELS = {
+            "Roboflow", "Gemini (AI)", "Hybrid (Roboflow + Gemini)"};
+
     // Per-instance feature flags from the Go core's InstanceConfig
     // (internal/utils/config.go), in display order: {config key, label, default}.
     private static final Object[][] FEATURES = {
@@ -56,7 +62,9 @@ public class MainActivity extends Activity {
     };
 
     private SharedPreferences prefs;
+    private Spinner providerSpinner;
     private EditText apiKeyInput;
+    private EditText geminiKeyInput;
     private EditText civInput;
     private EditText barbLevelInput;
     private Spinner gatherTypeSpinner;
@@ -138,12 +146,28 @@ public class MainActivity extends Activity {
         overlaySwitch.setTextSize(14f);
         root.addView(overlaySwitch);
 
-        // ---- Roboflow ----
-        root.addView(sectionHeader("Roboflow"));
+        // ---- Vision ----
+        root.addView(sectionHeader("Vision"));
+        TextView providerLabel = new TextView(this);
+        providerLabel.setText("Provider deteksi (vision_provider)");
+        providerLabel.setTextSize(13f);
+        root.addView(providerLabel);
+        providerSpinner = new Spinner(this);
+        ArrayAdapter<String> providerAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, PROVIDER_LABELS);
+        providerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        providerSpinner.setAdapter(providerAdapter);
+        root.addView(providerSpinner);
+
         apiKeyInput = new EditText(this);
         apiKeyInput.setHint("Roboflow API key");
         apiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         root.addView(apiKeyInput);
+
+        geminiKeyInput = new EditText(this);
+        geminiKeyInput.setHint("Gemini API key (gratis dari Google AI Studio)");
+        geminiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        root.addView(geminiKeyInput);
 
         civInput = new EditText(this);
         civInput.setHint("Peradaban (cth: china)");
@@ -262,7 +286,15 @@ public class MainActivity extends Activity {
     // ---- Persistence (SharedPreferences) ----
 
     private void restorePrefs() {
+        String provider = prefs.getString("vision_provider", "roboflow");
+        for (int i = 0; i < PROVIDER_VALUES.length; i++) {
+            if (PROVIDER_VALUES[i].equals(provider)) {
+                providerSpinner.setSelection(i);
+                break;
+            }
+        }
         apiKeyInput.setText(prefs.getString("api_key", ""));
+        geminiKeyInput.setText(prefs.getString("gemini_api_key", ""));
         civInput.setText(prefs.getString("civilization", "china"));
         for (Object[] feature : FEATURES) {
             String key = (String) feature[0];
@@ -298,11 +330,29 @@ public class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
+        providerSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                savePrefs();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+    }
+
+    private String selectedProvider() {
+        int pos = providerSpinner.getSelectedItemPosition();
+        if (pos < 0 || pos >= PROVIDER_VALUES.length) return "roboflow";
+        return PROVIDER_VALUES[pos];
     }
 
     private void savePrefs() {
         SharedPreferences.Editor editor = prefs.edit();
+        editor.putString("vision_provider", selectedProvider());
         editor.putString("api_key", apiKeyInput.getText().toString().trim());
+        editor.putString("gemini_api_key", geminiKeyInput.getText().toString().trim());
         String civ = civInput.getText().toString().trim();
         editor.putString("civilization", civ.isEmpty() ? "china" : civ);
         for (Map.Entry<String, Switch> e : featureSwitches.entrySet()) {
@@ -408,10 +458,21 @@ public class MainActivity extends Activity {
             setStatus("Belum terhubung ke Shizuku. Tekan \"Hubungkan Shizuku\" dulu.");
             return;
         }
-        String key = apiKeyInput.getText().toString().trim();
-        if (key.isEmpty() || key.equals("YOUR_API_KEY_HERE")) {
-            setStatus("Isi Roboflow API key dulu.");
-            return;
+        // The key that must be filled depends on the vision provider:
+        // gemini needs only its own key; roboflow and hybrid need the
+        // Roboflow key (hybrid uses Gemini only as a top-up).
+        if ("gemini".equals(selectedProvider())) {
+            String geminiKey = geminiKeyInput.getText().toString().trim();
+            if (geminiKey.isEmpty()) {
+                setStatus("Isi Gemini API key dulu (gratis dari Google AI Studio).");
+                return;
+            }
+        } else {
+            String key = apiKeyInput.getText().toString().trim();
+            if (key.isEmpty() || key.equals("YOUR_API_KEY_HERE")) {
+                setStatus("Isi Roboflow API key dulu.");
+                return;
+            }
         }
         String binaryPath = getApplicationInfo().nativeLibraryDir + "/libroborok.so";
         try {

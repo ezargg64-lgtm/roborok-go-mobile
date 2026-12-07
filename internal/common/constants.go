@@ -9,6 +9,14 @@ const (
 	TutorialModelID = "rok_tutorial/7"
 	GameplayModelID = "rok_gameplay/1"
 
+	// Vision providers for gameplay detection (config: vision_provider)
+	VisionProviderRoboflow = "roboflow"
+	VisionProviderGemini   = "gemini"
+	VisionProviderHybrid   = "hybrid"
+
+	// Default Gemini model for the AI vision provider
+	DefaultGeminiModel = "gemini-2.5-flash"
+
 	// Confidence thresholds
 	MinConfidence = 0.7
 

@@ -38,6 +38,13 @@ class MainActivity : Activity() {
     companion object {
         private const val PREFS_NAME = "roborok_prefs"
         private val GATHER_TYPES = arrayOf("any", "food", "wood", "stone", "gold")
+
+        // Vision providers from the Go core's GlobalConfig (vision_provider):
+        // display labels next to the config values they map to.
+        private val PROVIDER_VALUES = arrayOf("roboflow", "gemini", "hybrid")
+        private val PROVIDER_LABELS = arrayOf(
+            "Roboflow", "Gemini (AI)", "Hybrid (Roboflow + Gemini)"
+        )
         private val FEATURES = listOf(
             Feature("claim_quests", "Klaim quest", true),
             Feature("claim_only_main_quest", "Hanya quest utama", false),
@@ -52,7 +59,9 @@ class MainActivity : Activity() {
     }
 
     private lateinit var prefs: SharedPreferences
+    private lateinit var providerSpinner: Spinner
     private lateinit var apiKeyInput: EditText
+    private lateinit var geminiKeyInput: EditText
     private lateinit var civInput: EditText
     private lateinit var barbLevelInput: EditText
     private lateinit var gatherTypeSpinner: Spinner
@@ -131,13 +140,30 @@ class MainActivity : Activity() {
         }
         root.addView(overlaySwitch)
 
-        // ---- Roboflow ----
-        root.addView(sectionHeader("Roboflow"))
+        // ---- Vision ----
+        root.addView(sectionHeader("Vision"))
+        root.addView(TextView(this).apply {
+            text = "Provider deteksi (vision_provider)"
+            textSize = 13f
+        })
+        providerSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_item, PROVIDER_LABELS
+            ).apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+        }
+        root.addView(providerSpinner)
         apiKeyInput = EditText(this).apply {
             hint = "Roboflow API key"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         root.addView(apiKeyInput)
+        geminiKeyInput = EditText(this).apply {
+            hint = "Gemini API key (gratis dari Google AI Studio)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        root.addView(geminiKeyInput)
         civInput = EditText(this).apply {
             hint = "Peradaban (cth: china)"
             inputType = InputType.TYPE_CLASS_TEXT
@@ -247,7 +273,11 @@ class MainActivity : Activity() {
     // ---- Persistence (SharedPreferences) ----
 
     private fun restorePrefs() {
+        val provider = prefs.getString("vision_provider", "roboflow")
+        val providerIdx = PROVIDER_VALUES.indexOf(provider)
+        if (providerIdx >= 0) providerSpinner.setSelection(providerIdx)
         apiKeyInput.setText(prefs.getString("api_key", ""))
+        geminiKeyInput.setText(prefs.getString("gemini_api_key", ""))
         civInput.setText(prefs.getString("civilization", "china"))
         for (feature in FEATURES) {
             featureSwitches[feature.key]?.isChecked =
@@ -274,12 +304,26 @@ class MainActivity : Activity() {
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
+        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                savePrefs()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+    }
+
+    private fun selectedProvider(): String {
+        val pos = providerSpinner.selectedItemPosition
+        return if (pos in PROVIDER_VALUES.indices) PROVIDER_VALUES[pos] else "roboflow"
     }
 
     private fun savePrefs() {
         val civ = civInput.text.toString().trim()
         with(prefs.edit()) {
+            putString("vision_provider", selectedProvider())
             putString("api_key", apiKeyInput.text.toString().trim())
+            putString("gemini_api_key", geminiKeyInput.text.toString().trim())
             putString("civilization", civ.ifEmpty { "china" })
             for ((key, sw) in featureSwitches) {
                 putBoolean(key, sw.isChecked)
@@ -383,10 +427,21 @@ class MainActivity : Activity() {
             setStatus("Belum terhubung ke Shizuku. Tekan \"Hubungkan Shizuku\" dulu.")
             return
         }
-        val key = apiKeyInput.text.toString().trim()
-        if (key.isEmpty() || key == "YOUR_API_KEY_HERE") {
-            setStatus("Isi Roboflow API key dulu.")
-            return
+        // The key that must be filled depends on the vision provider:
+        // gemini needs only its own key; roboflow and hybrid need the
+        // Roboflow key (hybrid uses Gemini only as a top-up).
+        if (selectedProvider() == "gemini") {
+            val geminiKey = geminiKeyInput.text.toString().trim()
+            if (geminiKey.isEmpty()) {
+                setStatus("Isi Gemini API key dulu (gratis dari Google AI Studio).")
+                return
+            }
+        } else {
+            val key = apiKeyInput.text.toString().trim()
+            if (key.isEmpty() || key == "YOUR_API_KEY_HERE") {
+                setStatus("Isi Roboflow API key dulu.")
+                return
+            }
         }
         val binaryPath = applicationInfo.nativeLibraryDir + "/libroborok.so"
         when (svc.startBot(buildConfig(), binaryPath)) {

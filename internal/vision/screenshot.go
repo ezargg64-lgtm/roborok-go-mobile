@@ -38,19 +38,91 @@ func SaveScreenshot(screenshot []byte, path string) error {
 	return nil
 }
 
+// roboflowDetect runs the Roboflow gameplay model on an already
+// captured screenshot and converts the predictions to detections.
+func roboflowDetect(screenshot []byte) ([]common.Detection, error) {
+	resp, err := SendToRoboflow(screenshot, utils.GetRoboflowAPIKey(), utils.GetRoboflowGameplayModel())
+	if err != nil {
+		return nil, err
+	}
+	return roboflowResponseToDetections(resp), nil
+}
+
+// roboflowResponseToDetections converts a Roboflow API response into
+// the shared detection format.
+func roboflowResponseToDetections(resp *RoboflowResponse) []common.Detection {
+	var detections []common.Detection
+	for _, pred := range resp.Predictions {
+		detections = append(detections, common.Detection{
+			Class:      pred.Class,
+			X:          pred.X,
+			Y:          pred.Y,
+			Width:      pred.Width,
+			Height:     pred.Height,
+			Confidence: pred.Confidence,
+		})
+	}
+	return detections
+}
+
+// detectScreenshot runs detection on a screenshot through the vision
+// provider selected in the config (global.vision_provider):
+//   - "roboflow": the Roboflow gameplay model (default; the behaviour
+//     of every config written before the provider setting existed)
+//   - "gemini":   Gemini locates the gameplay labels instead
+//   - "hybrid":   Roboflow first, then Gemini is asked only for the
+//     gameplay labels Roboflow returned nothing for
+func detectScreenshot(screenshot []byte) ([]common.Detection, error) {
+	switch utils.GetVisionProvider() {
+	case common.VisionProviderGemini:
+		return DetectWithGemini(screenshot, utils.GetGeminiAPIKey(), utils.GetGeminiModel(), GameplayLabels)
+	case common.VisionProviderHybrid:
+		detections, err := roboflowDetect(screenshot)
+		if err != nil {
+			return nil, err
+		}
+		return topUpWithGemini(screenshot, detections), nil
+	default:
+		return roboflowDetect(screenshot)
+	}
+}
+
+// topUpWithGemini asks Gemini for the gameplay labels missing from an
+// existing detection set and merges its results in. It is best-effort:
+// any Gemini failure (including a missing API key) is logged and the
+// original detections are returned unchanged.
+func topUpWithGemini(screenshot []byte, detections []common.Detection) []common.Detection {
+	present := make(map[string]bool, len(detections))
+	for _, det := range detections {
+		present[det.Class] = true
+	}
+	var missing []string
+	for _, label := range GameplayLabels {
+		if !present[label] {
+			missing = append(missing, label)
+		}
+	}
+	if len(missing) == 0 {
+		return detections
+	}
+	extra, err := DetectWithGemini(screenshot, utils.GetGeminiAPIKey(), utils.GetGeminiModel(), missing)
+	if err != nil {
+		log.Printf("Hybrid vision: Gemini top-up failed, continuing with Roboflow results: %v", err)
+		return detections
+	}
+	if len(extra) > 0 {
+		log.Printf("Hybrid vision: Gemini added %d detections for labels Roboflow missed", len(extra))
+	}
+	return append(detections, extra...)
+}
+
 // CaptureAndDetect is a helper function that captures a screenshot,
-// sends it to Roboflow for analysis, and returns the detections.
-// It handles all the error cases and returns a clean detections array.
-// CaptureAndDetect is a helper function that captures a screenshot,
-// sends it to Roboflow for analysis, dismisses any help bubbles, and returns the clean detections.
+// runs it through the configured vision provider, dismisses any help
+// bubbles, and returns the clean detections.
 func CaptureAndDetect(
 	deviceID string,
 	adbPath string,
 ) ([]common.Detection, error) {
-	// Get API key and model ID from global config
-	apiKey := utils.GetRoboflowAPIKey()
-	modelID := utils.GetRoboflowGameplayModel()
-
 	// Maximum attempts to dismiss help bubbles
 	const maxAttempts = 5
 
@@ -62,23 +134,10 @@ func CaptureAndDetect(
 			return nil, fmt.Errorf("error capturing screenshot: %w", err)
 		}
 
-		// Send to Roboflow
-		resp, err := SendToRoboflow(screenshot, apiKey, modelID)
+		// Detect objects with the configured vision provider
+		detections, err := detectScreenshot(screenshot)
 		if err != nil {
-			return nil, fmt.Errorf("error sending to Roboflow: %w", err)
-		}
-
-		// Convert response to common.Detection format
-		var detections []common.Detection
-		for _, pred := range resp.Predictions {
-			detections = append(detections, common.Detection{
-				Class:      pred.Class,
-				X:          pred.X,
-				Y:          pred.Y,
-				Width:      pred.Width,
-				Height:     pred.Height,
-				Confidence: pred.Confidence,
-			})
+			return nil, fmt.Errorf("error detecting objects: %w", err)
 		}
 
 		// Log the results for debugging
@@ -133,21 +192,9 @@ func CaptureAndDetect(
 		return nil, fmt.Errorf("error capturing final screenshot: %w", err)
 	}
 
-	resp, err := SendToRoboflow(screenshot, apiKey, modelID)
+	finalDetections, err := detectScreenshot(screenshot)
 	if err != nil {
-		return nil, fmt.Errorf("error sending final screenshot to Roboflow: %w", err)
-	}
-
-	var finalDetections []common.Detection
-	for _, pred := range resp.Predictions {
-		finalDetections = append(finalDetections, common.Detection{
-			Class:      pred.Class,
-			X:          pred.X,
-			Y:          pred.Y,
-			Width:      pred.Width,
-			Height:     pred.Height,
-			Confidence: pred.Confidence,
-		})
+		return nil, fmt.Errorf("error detecting objects in final screenshot: %w", err)
 	}
 
 	return finalDetections, nil

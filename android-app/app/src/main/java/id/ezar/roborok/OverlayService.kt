@@ -389,10 +389,20 @@ class OverlayService : Service() {
                 return
             }
         }
-        val key = prefs.getString("api_key", "")!!.trim()
-        if (key.isEmpty() || key == "YOUR_API_KEY_HERE") {
-            panelStatusView.text = "Isi Roboflow API key di aplikasi dulu."
-            return
+        // Required key depends on the vision provider, same as MainActivity.
+        val provider = prefs.getString("vision_provider", "roboflow")
+        if (provider == "gemini") {
+            val geminiKey = prefs.getString("gemini_api_key", "")!!.trim()
+            if (geminiKey.isEmpty()) {
+                panelStatusView.text = "Isi Gemini API key di aplikasi dulu."
+                return
+            }
+        } else {
+            val key = prefs.getString("api_key", "")!!.trim()
+            if (key.isEmpty() || key == "YOUR_API_KEY_HERE") {
+                panelStatusView.text = "Isi Roboflow API key di aplikasi dulu."
+                return
+            }
         }
         val binaryPath = applicationInfo.nativeLibraryDir + "/libroborok.so"
         try {

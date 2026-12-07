@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"roborok/internal/common"
+	"strings"
 	"sync"
 )
 
@@ -28,9 +29,15 @@ type GlobalConfig struct {
 	RoboflowAPIKey        string `json:"roboflow_api_key"`
 	RoboflowTutorialModel string `json:"roboflow_tutorial_model_id"`
 	RoboflowGameplayModel string `json:"roboflow_gameplay_model_id"`
-	RefreshIntervalMS     int    `json:"refresh_interval_ms"`
-	ReportEndpoint        string `json:"report_endpoint"`
-	ReportingIntervalS    int    `json:"reporting_interval_s"`
+	// VisionProvider selects the gameplay detection backend:
+	// "roboflow" (default), "gemini" or "hybrid" (Roboflow first,
+	// Gemini fills in labels Roboflow missed).
+	VisionProvider     string `json:"vision_provider"`
+	GeminiAPIKey       string `json:"gemini_api_key"`
+	GeminiModel        string `json:"gemini_model"`
+	RefreshIntervalMS  int    `json:"refresh_interval_ms"`
+	ReportEndpoint     string `json:"report_endpoint"`
+	ReportingIntervalS int    `json:"reporting_interval_s"`
 }
 
 // InstanceConfig contains per-instance settings
@@ -116,6 +123,21 @@ func LoadConfig(filepath string) (*Config, error) {
 		config.Global.RoboflowAPIKey = common.DefaultRoboflowAPIKey
 	}
 
+	// Vision provider defaults to Roboflow; unknown values fall back to it
+	// so existing configs (which predate the field) behave exactly as before.
+	switch strings.ToLower(config.Global.VisionProvider) {
+	case common.VisionProviderGemini:
+		config.Global.VisionProvider = common.VisionProviderGemini
+	case common.VisionProviderHybrid:
+		config.Global.VisionProvider = common.VisionProviderHybrid
+	default:
+		config.Global.VisionProvider = common.VisionProviderRoboflow
+	}
+
+	if config.Global.GeminiModel == "" {
+		config.Global.GeminiModel = common.DefaultGeminiModel
+	}
+
 	// Set default model IDs if not provided
 	if config.Global.RoboflowTutorialModel == "" {
 		config.Global.RoboflowTutorialModel = common.TutorialModelID
@@ -184,4 +206,21 @@ func GetRoboflowGameplayModel() string {
 // GetRoboflowTutorialModel returns the Roboflow tutorial model ID from the global config
 func GetRoboflowTutorialModel() string {
 	return GetConfig().Global.RoboflowTutorialModel
+}
+
+// GetVisionProvider returns the configured gameplay vision provider
+// ("roboflow", "gemini" or "hybrid"); LoadConfig normalizes it, so an
+// absent field in older configs yields "roboflow".
+func GetVisionProvider() string {
+	return GetConfig().Global.VisionProvider
+}
+
+// GetGeminiAPIKey returns the Gemini API key from the global config
+func GetGeminiAPIKey() string {
+	return GetConfig().Global.GeminiAPIKey
+}
+
+// GetGeminiModel returns the Gemini model name from the global config
+func GetGeminiModel() string {
+	return GetConfig().Global.GeminiModel
 }

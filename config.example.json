@@ -1,8 +1,11 @@
 {
   "global": {
-    "roboflow_api_key": "YOUR_API_KEY_HERE", 
+    "roboflow_api_key": "YOUR_API_KEY_HERE",
     "roboflow_tutorial_model_id": "rok_tutorial/1",
     "roboflow_gameplay_model_id": "rok_gameplay/1",
+    "vision_provider": "roboflow",
+    "gemini_api_key": "",
+    "gemini_model": "gemini-2.5-flash",
     "refresh_interval_ms": 1000,
     "report_endpoint": "http://localhost:3000/api/stats",
     "reporting_interval_s": 300
@@ -29,8 +32,8 @@
       "recruit_second_builder"
     ],
     "max_city_hall_level": 25,
-    "preferred_alliance": "YourAllianceName", 
-    "join_random_alliance": true, 
+    "preferred_alliance": "YourAllianceName",
+    "join_random_alliance": true,
     "research_path": [
       "agriculture",
       "military_science",

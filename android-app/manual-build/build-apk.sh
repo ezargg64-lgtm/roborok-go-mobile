@@ -4,8 +4,8 @@
 # Usage: bash build-apk.sh [versionCode] [versionName]
 set -euo pipefail
 
-VERSION_CODE="${1:-4}"
-VERSION_NAME="${2:-0.4.0}"
+VERSION_CODE="${1:-5}"
+VERSION_NAME="${2:-0.5.0}"
 
 export JAVA_HOME="$HOME/.local/jdk"
 export PATH="$JAVA_HOME/bin:$HOME/.local/go/bin:$PATH"

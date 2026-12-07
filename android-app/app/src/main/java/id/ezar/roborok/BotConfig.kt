@@ -31,6 +31,9 @@ object BotConfig {
 
     fun build(prefs: SharedPreferences): String {
         val apiKey = prefs.getString("api_key", "")!!.trim()
+        val visionProvider = prefs.getString("vision_provider", "roboflow")
+        val geminiKey = prefs.getString("gemini_api_key", "")!!.trim()
+        val geminiModel = prefs.getString("gemini_model", "gemini-2.5-flash")
         val civ = prefs.getString("civilization", "china")!!.trim().ifEmpty { "china" }
         val barbLevel = maxOf(1, prefs.getInt("barbarian_level", 1))
         val gatherType = prefs.getString("gather_resource_type", "any")
@@ -55,6 +58,9 @@ object BotConfig {
             put("roboflow_api_key", apiKey)
             put("roboflow_tutorial_model_id", "rok_tutorial/1")
             put("roboflow_gameplay_model_id", "rok_gameplay/1")
+            put("vision_provider", visionProvider)
+            put("gemini_api_key", geminiKey)
+            put("gemini_model", geminiModel)
             put("refresh_interval_ms", 1000)
             put("report_endpoint", "http://localhost:3000/api/stats")
             put("reporting_interval_s", 300)

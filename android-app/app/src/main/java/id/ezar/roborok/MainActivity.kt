@@ -102,10 +102,15 @@ class MainActivity : Activity() {
                 stylePill(Ui.CARD_HIGHEST, Ui.TEXT_VAR, Ui.ERROR)
             }
             BotConnection.State.BINDER_NO_PERMISSION -> {
+                // Short state labels only: the pill lives on its own row
+                // now, and the "what to do next" guidance stays in the
+                // Koneksi subtitle and the Bot status line below.
                 shizukuStatusView.text = if (botConnection.isPermissionDenied) {
                     "Shizuku: izin ditolak"
+                } else if (botConnection.isConnecting) {
+                    "Shizuku: menghubungkan…"
                 } else {
-                    "Shizuku: aktif — tekan Hubungkan Shizuku"
+                    "Shizuku: aktif"
                 }
                 stylePill(Ui.WARNING_CONTAINER, Ui.ON_WARNING_CONTAINER, Ui.WARNING)
             }
@@ -136,12 +141,21 @@ class MainActivity : Activity() {
             setBackgroundColor(Ui.BG)
         }
 
-        // ---- Header: icon tile + title + Shizuku status pill ----
+        // ---- Header: icon tile + title, status pill on its own row ----
+        // The pill used to sit beside the title in one horizontal row,
+        // where its wrap-content width was unbounded: the long state text
+        // ("Shizuku: aktif — tekan Hubungkan Shizuku") pushed the pill
+        // past the right edge of a 360dp screen and clipped. Stacked on
+        // its own row, left-aligned, the pill gets the full content
+        // width and the short state texts always fit.
         val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(TextView(this).apply {
+        headerRow.addView(TextView(this).apply {
             text = "R"
             gravity = Gravity.CENTER
             textSize = 20f
@@ -153,7 +167,7 @@ class MainActivity : Activity() {
                 cornerRadius = dp(12).toFloat()
             }
         }, LinearLayout.LayoutParams(dp(40), dp(40)))
-        header.addView(TextView(this).apply {
+        headerRow.addView(TextView(this).apply {
             text = "RoboRok"
             textSize = 24f
             typeface = Ui.headingFont(this@MainActivity)
@@ -162,7 +176,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(10) })
-        header.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        header.addView(headerRow)
 
         pillView = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -175,18 +189,22 @@ class MainActivity : Activity() {
             background = pillDotBg
         }, LinearLayout.LayoutParams(dp(8), dp(8)))
         shizukuStatusView = TextView(this).apply {
-            text = "Shizuku: belum terhubung"
+            text = "Shizuku: belum aktif"
             textSize = 12f
             typeface = Ui.bodySemiFont(this@MainActivity)
             setTextColor(Ui.TEXT_VAR)
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(296)
         }
         pillView.addView(shizukuStatusView, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(6) })
-        header.addView(pillView)
+        header.addView(pillView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
         root.addView(header)
 
         // ---- Koneksi ----
@@ -208,6 +226,7 @@ class MainActivity : Activity() {
         val overlayRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
         }
         overlayRow.addView(
             bodyText("Ikon mengambang (overlay)", 14f, Ui.TEXT),
@@ -218,7 +237,7 @@ class MainActivity : Activity() {
         koneksi.addView(overlayRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(14) })
+        ).apply { topMargin = dp(12) })
 
         overlayStatusView = bodyText("Overlay: nonaktif", 12f, Ui.TEXT_VAR).apply {
             setPadding(0, dp(4), 0, 0)
@@ -288,6 +307,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(8), 0, dp(8))
+                minimumHeight = dp(48)
             }
             row.addView(
                 bodyText(feature.label, 14f, Ui.TEXT),
@@ -307,6 +327,7 @@ class MainActivity : Activity() {
         val barbRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
         }
         barbRow.addView(
             bodyText("Level barbarian", 14f, Ui.TEXT),
@@ -333,7 +354,7 @@ class MainActivity : Activity() {
             textSize = 14f
             typeface = Ui.bodySemiFont(this@MainActivity)
             setTextColor(Ui.TEXT)
-            minWidth = dp(36)
+            minWidth = dp(40)
         }
         stepper.addView(barbLevelView)
         stepper.addView(stepButton("+").apply {
@@ -351,6 +372,7 @@ class MainActivity : Activity() {
         val gatherRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
         }
         gatherRow.addView(
             bodyText("Jenis resource gathering", 14f, Ui.TEXT),
@@ -404,7 +426,7 @@ class MainActivity : Activity() {
         pengaturan.addView(gatherRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(14) })
+        ).apply { topMargin = dp(12) })
         root.addView(pengaturan)
 
         // ---- Bot ----
@@ -436,14 +458,17 @@ class MainActivity : Activity() {
         bot.addView(btnRow)
 
         statusView = bodyText("Status: belum terhubung.", 14f, Ui.TEXT).apply {
-            setPadding(0, dp(14), 0, dp(10))
+            setPadding(0, dp(12), 0, dp(12))
+            // Opaque background in the card's own color, so every repaint
+            // fully erases the previous glyphs instead of drawing over them.
+            setBackgroundColor(Ui.CARD)
         }
         bot.addView(statusView)
 
         val logPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = Ui.insetBg(this@MainActivity)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         logPanel.addView(bodyText("Log aktivitas", 12f, Ui.TEXT_VAR).apply {
             typeface = Ui.bodySemiFont(this@MainActivity)
@@ -453,6 +478,7 @@ class MainActivity : Activity() {
             textSize = 11f
             typeface = Ui.monoFont(this@MainActivity)
             setTextColor(Ui.TEXT_VAR)
+            setBackgroundColor(Ui.BG)
         }
         logPanel.addView(
             ScrollView(this).apply { addView(logView) },
@@ -533,7 +559,7 @@ class MainActivity : Activity() {
         setPadding(0, 0, 0, 0)
         minWidth = 0
         minimumWidth = 0
-        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
     }
 
     private fun divider(): View = View(this).apply {
@@ -668,33 +694,49 @@ class MainActivity : Activity() {
 
     // ---- Shizuku / bot control ----
 
+    // The Bot status line has exactly one writer: setStatus(). Callers
+    // (click handlers, the BotConnection listener) only stage the next
+    // text here; the staged value is applied once, posted to the view's
+    // own queue, so a burst of state changes collapses into a single
+    // repaint instead of successive setText calls drawing over each
+    // other (the "Belum terhubung.ke Shizuku" glyph collision).
+    private var pendingStatusText: String? = null
+    private val statusWriter = Runnable {
+        if (::statusView.isInitialized) {
+            pendingStatusText?.let { statusView.text = it }
+        }
+    }
+
     private fun setStatus(text: String) {
-        statusView.text = "Status: $text"
+        val full = "Status: $text"
+        if (full == pendingStatusText) return
+        pendingStatusText = full
+        if (::statusView.isInitialized) {
+            statusView.removeCallbacks(statusWriter)
+            statusView.post(statusWriter)
+        }
     }
 
     private fun connectShizuku() {
         // The whole sequence (binder check, permission request, bind)
         // lives in BotConnection, shared with the overlay panel. The state
         // listener re-renders the status text as it progresses; here we
-        // only translate the immediate outcome into the detail line.
+        // only translate the immediate outcome into the detail line. The
+        // header pill is written solely by renderConnectionState() so the
+        // two can never fight over it.
         when (botConnection.connect()) {
             BotConnection.ConnectResult.READY ->
                 setStatus("Sudah terhubung.")
             BotConnection.ConnectResult.NO_BINDER ->
                 setStatus("Shizuku belum aktif. Buka aplikasi Shizuku dan aktifkan dulu (wireless debugging / ADB), lalu coba lagi.")
-            BotConnection.ConnectResult.PERMISSION_REQUESTED -> {
-                shizukuStatusView.text = "Shizuku: menunggu izin…"
-                stylePill(Ui.WARNING_CONTAINER, Ui.ON_WARNING_CONTAINER, Ui.WARNING)
+            BotConnection.ConnectResult.PERMISSION_REQUESTED ->
                 setStatus("Menunggu izin Shizuku…")
-            }
             BotConnection.ConnectResult.CONNECTING ->
                 setStatus("Menghubungkan ke proses Shizuku…")
-            BotConnection.ConnectResult.ERROR -> {
-                shizukuStatusView.text = "Shizuku: error"
-                stylePill(Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER, Ui.ERROR)
+            BotConnection.ConnectResult.ERROR ->
                 setStatus("Gagal menghubungi Shizuku: " + botConnection.lastErrorMessage)
-            }
         }
+        renderConnectionState()
     }
 
     // ---- Floating overlay ----

@@ -104,9 +104,14 @@ public class MainActivity extends Activity {
                 stylePill(Ui.CARD_HIGHEST, Ui.TEXT_VAR, Ui.ERROR);
                 break;
             case BINDER_NO_PERMISSION:
+                // Short state labels only: the pill lives on its own row
+                // now, and the "what to do next" guidance stays in the
+                // Koneksi subtitle and the Bot status line below.
                 shizukuStatusView.setText(botConnection.isPermissionDenied()
                         ? "Shizuku: izin ditolak"
-                        : "Shizuku: aktif — tekan Hubungkan Shizuku");
+                        : botConnection.isConnecting()
+                        ? "Shizuku: menghubungkan…"
+                        : "Shizuku: aktif");
                 stylePill(Ui.WARNING_CONTAINER, Ui.ON_WARNING_CONTAINER, Ui.WARNING);
                 break;
         }
@@ -136,10 +141,19 @@ public class MainActivity extends Activity {
         root.setPadding(dp(16), dp(16), dp(16), dp(24));
         root.setBackgroundColor(Ui.BG);
 
-        // ---- Header: icon tile + title + Shizuku status pill ----
+        // ---- Header: icon tile + title, status pill on its own row ----
+        // The pill used to sit beside the title in one horizontal row,
+        // where its wrap-content width was unbounded: the long state text
+        // ("Shizuku: aktif — tekan Hubungkan Shizuku") pushed the pill
+        // past the right edge of a 360dp screen and clipped. Stacked on
+        // its own row, left-aligned, the pill gets the full content
+        // width and the short state texts always fit.
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView tile = new TextView(this);
         tile.setText("R");
@@ -152,7 +166,7 @@ public class MainActivity extends Activity {
         tileBg.setColor(Ui.PRIMARY_CONTAINER);
         tileBg.setCornerRadius(dp(12));
         tile.setBackground(tileBg);
-        header.addView(tile, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        headerRow.addView(tile, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         TextView title = new TextView(this);
         title.setText("RoboRok");
@@ -163,9 +177,8 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         titleLp.leftMargin = dp(10);
-        header.addView(title, titleLp);
-
-        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        headerRow.addView(title, titleLp);
+        header.addView(headerRow);
 
         pillView = new LinearLayout(this);
         pillView.setOrientation(LinearLayout.HORIZONTAL);
@@ -177,18 +190,23 @@ public class MainActivity extends Activity {
         pillDot.setBackground(pillDotBg);
         pillView.addView(pillDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
         shizukuStatusView = new TextView(this);
-        shizukuStatusView.setText("Shizuku: belum terhubung");
+        shizukuStatusView.setText("Shizuku: belum aktif");
         shizukuStatusView.setTextSize(12f);
         shizukuStatusView.setTypeface(Ui.bodySemiFont(this));
         shizukuStatusView.setTextColor(Ui.TEXT_VAR);
         shizukuStatusView.setSingleLine(true);
         shizukuStatusView.setEllipsize(TextUtils.TruncateAt.END);
+        shizukuStatusView.setMaxWidth(dp(296));
         LinearLayout.LayoutParams pillTextLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         pillTextLp.leftMargin = dp(6);
         pillView.addView(shizukuStatusView, pillTextLp);
-        header.addView(pillView);
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        pillLp.topMargin = dp(10);
+        header.addView(pillView, pillLp);
         root.addView(header);
 
         // ---- Koneksi ----
@@ -211,10 +229,11 @@ public class MainActivity extends Activity {
         LinearLayout overlayRow = new LinearLayout(this);
         overlayRow.setOrientation(LinearLayout.HORIZONTAL);
         overlayRow.setGravity(Gravity.CENTER_VERTICAL);
+        overlayRow.setPadding(0, dp(8), 0, dp(8));
         LinearLayout.LayoutParams overlayRowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        overlayRowLp.topMargin = dp(14);
+        overlayRowLp.topMargin = dp(12);
         TextView overlayLabel = bodyText("Ikon mengambang (overlay)", 14f, Ui.TEXT);
         overlayRow.addView(overlayLabel, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -287,6 +306,7 @@ public class MainActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, dp(8), 0, dp(8));
+            row.setMinimumHeight(dp(48));
             TextView label = bodyText((String) feature[1], 14f, Ui.TEXT);
             row.addView(label, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -305,6 +325,7 @@ public class MainActivity extends Activity {
         LinearLayout barbRow = new LinearLayout(this);
         barbRow.setOrientation(LinearLayout.HORIZONTAL);
         barbRow.setGravity(Gravity.CENTER_VERTICAL);
+        barbRow.setPadding(0, dp(6), 0, dp(6));
         TextView barbLabel = bodyText("Level barbarian", 14f, Ui.TEXT);
         barbRow.addView(barbLabel, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -328,7 +349,7 @@ public class MainActivity extends Activity {
         barbLevelView.setTextSize(14f);
         barbLevelView.setTypeface(Ui.bodySemiFont(this));
         barbLevelView.setTextColor(Ui.TEXT);
-        barbLevelView.setMinWidth(dp(36));
+        barbLevelView.setMinWidth(dp(40));
         stepper.addView(barbLevelView);
         Button incBtn = stepButton("+");
         incBtn.setOnClickListener(v -> {
@@ -345,10 +366,11 @@ public class MainActivity extends Activity {
         LinearLayout gatherRow = new LinearLayout(this);
         gatherRow.setOrientation(LinearLayout.HORIZONTAL);
         gatherRow.setGravity(Gravity.CENTER_VERTICAL);
+        gatherRow.setPadding(0, dp(6), 0, dp(6));
         LinearLayout.LayoutParams gatherRowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        gatherRowLp.topMargin = dp(14);
+        gatherRowLp.topMargin = dp(12);
         TextView gatherLabel = bodyText("Jenis resource gathering", 14f, Ui.TEXT);
         gatherRow.addView(gatherLabel, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -428,13 +450,16 @@ public class MainActivity extends Activity {
         bot.addView(btnRow);
 
         statusView = bodyText("Status: belum terhubung.", 14f, Ui.TEXT);
-        statusView.setPadding(0, dp(14), 0, dp(10));
+        statusView.setPadding(0, dp(12), 0, dp(12));
+        // Opaque background in the card's own color, so every repaint
+        // fully erases the previous glyphs instead of drawing over them.
+        statusView.setBackgroundColor(Ui.CARD);
         bot.addView(statusView);
 
         LinearLayout logPanel = new LinearLayout(this);
         logPanel.setOrientation(LinearLayout.VERTICAL);
         logPanel.setBackground(Ui.insetBg(this));
-        logPanel.setPadding(dp(10), dp(10), dp(10), dp(10));
+        logPanel.setPadding(dp(12), dp(12), dp(12), dp(12));
         TextView logTitle = bodyText("Log aktivitas", 12f, Ui.TEXT_VAR);
         logTitle.setTypeface(Ui.bodySemiFont(this));
         logTitle.setPadding(0, 0, 0, dp(6));
@@ -443,6 +468,7 @@ public class MainActivity extends Activity {
         logView.setTextSize(11f);
         logView.setTypeface(Ui.monoFont(this));
         logView.setTextColor(Ui.TEXT_VAR);
+        logView.setBackgroundColor(Ui.BG);
         ScrollView logScroll = new ScrollView(this);
         logScroll.addView(logView);
         logPanel.addView(logScroll, new LinearLayout.LayoutParams(
@@ -537,7 +563,7 @@ public class MainActivity extends Activity {
         b.setPadding(0, 0, 0, 0);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         return b;
     }
 
@@ -693,15 +719,36 @@ public class MainActivity extends Activity {
 
     // ---- Shizuku / bot control ----
 
+    // The Bot status line has exactly one writer: setStatus(). Callers
+    // (click handlers, the BotConnection listener) only stage the next
+    // text here; the staged value is applied once, posted to the view's
+    // own queue, so a burst of state changes collapses into a single
+    // repaint instead of successive setText calls drawing over each
+    // other (the "Belum terhubung.ke Shizuku" glyph collision).
+    private String pendingStatusText;
+    private final Runnable statusWriter = () -> {
+        if (statusView != null && pendingStatusText != null) {
+            statusView.setText(pendingStatusText);
+        }
+    };
+
     private void setStatus(String text) {
-        statusView.setText("Status: " + text);
+        String full = "Status: " + text;
+        if (full.equals(pendingStatusText)) return;
+        pendingStatusText = full;
+        if (statusView != null) {
+            statusView.removeCallbacks(statusWriter);
+            statusView.post(statusWriter);
+        }
     }
 
     private void connectShizuku() {
         // The whole sequence (binder check, permission request, bind)
         // lives in BotConnection, shared with the overlay panel. The state
         // listener re-renders the status text as it progresses; here we
-        // only translate the immediate outcome into the detail line.
+        // only translate the immediate outcome into the detail line. The
+        // header pill is written solely by renderConnectionState() so the
+        // two can never fight over it.
         switch (botConnection.connect()) {
             case READY:
                 setStatus("Sudah terhubung.");
@@ -710,19 +757,16 @@ public class MainActivity extends Activity {
                 setStatus("Shizuku belum aktif. Buka aplikasi Shizuku dan aktifkan dulu (wireless debugging / ADB), lalu coba lagi.");
                 break;
             case PERMISSION_REQUESTED:
-                shizukuStatusView.setText("Shizuku: menunggu izin…");
-                stylePill(Ui.WARNING_CONTAINER, Ui.ON_WARNING_CONTAINER, Ui.WARNING);
                 setStatus("Menunggu izin Shizuku…");
                 break;
             case CONNECTING:
                 setStatus("Menghubungkan ke proses Shizuku…");
                 break;
             case ERROR:
-                shizukuStatusView.setText("Shizuku: error");
-                stylePill(Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER, Ui.ERROR);
                 setStatus("Gagal menghubungi Shizuku: " + botConnection.getLastErrorMessage());
                 break;
         }
+        renderConnectionState();
     }
 
     // ---- Floating overlay ----

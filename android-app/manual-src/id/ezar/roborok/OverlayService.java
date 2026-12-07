@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -66,10 +67,14 @@ public class OverlayService extends Service {
     private TextView panelStatusView;
     private TextView panelLogView;
     private ScrollView panelLogScroll;
+    private LinearLayout.LayoutParams panelLogLp;
+    private LinearLayout panelConnectRow;
+    private LinearLayout panelActionRow;
     private Button panelConnectBtn;
     private Button panelStartBtn;
     private Button panelStopBtn;
     private boolean panelVisible;
+    private boolean viewsAttached;
 
     private BotConnection botConnection;
 
@@ -103,11 +108,18 @@ public class OverlayService extends Service {
             stopSelf();
             return;
         }
-        buildIcon();
-        buildPanel();
+        // Build and attach exactly once per service instance. The panel
+        // and icon are constructed a single time here; expanding and
+        // collapsing the panel later only toggles its visibility, and
+        // nothing ever re-adds views or children (a second addView of
+        // the same view would throw anyway — the guards below make the
+        // invariant structural rather than incidental).
+        if (iconView == null) buildIcon();
+        if (panelView == null) buildPanel();
         try {
             windowManager.addView(iconView, iconParams);
             windowManager.addView(panelView, panelParams);
+            viewsAttached = true;
         } catch (Exception e) {
             // Overlay permission revoked while running, etc.
             stopSelf();
@@ -132,9 +144,16 @@ public class OverlayService extends Service {
             // shared process-wide and stays up for MainActivity.
             botConnection.removeListener(connectionListener);
         }
-        if (windowManager != null) {
-            if (iconView != null) windowManager.removeView(iconView);
-            if (panelView != null) windowManager.removeView(panelView);
+        if (windowManager != null && viewsAttached) {
+            try {
+                if (iconView != null) windowManager.removeView(iconView);
+            } catch (Exception ignored) {
+            }
+            try {
+                if (panelView != null) windowManager.removeView(panelView);
+            } catch (Exception ignored) {
+            }
+            viewsAttached = false;
         }
         super.onDestroy();
     }
@@ -217,15 +236,21 @@ public class OverlayService extends Service {
     }
 
     private void buildPanel() {
+        // Fully opaque card color. The panel used to be 0xF2 (95%)
+        // translucent, which let the visually near-identical MainActivity
+        // underneath (Mulai Bot / Stop pills, its Status line, its log
+        // panel) bleed through at offset positions — the "ghosted,
+        // duplicated" rendering in the owner's screen recording. An
+        // opaque surface makes that class of artifact impossible.
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
         bg.setCornerRadius(dp(20));
-        bg.setColor(0xF2141A20);
+        bg.setColor(Ui.CARD);
         bg.setStroke(dp(1), Ui.OUTLINE_VAR);
 
         panelView = new LinearLayout(this);
         panelView.setOrientation(LinearLayout.VERTICAL);
-        panelView.setPadding(dp(16), dp(14), dp(16), dp(16));
+        panelView.setPadding(dp(16), dp(16), dp(16), dp(16));
         panelView.setBackground(bg);
         panelView.setVisibility(View.GONE);
 
@@ -255,7 +280,7 @@ public class OverlayService extends Service {
         LinearLayout statusRow = new LinearLayout(this);
         statusRow.setOrientation(LinearLayout.HORIZONTAL);
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        statusRow.setPadding(0, dp(10), 0, dp(12));
+        statusRow.setPadding(0, dp(12), 0, dp(12));
         panelStatusDotBg = Ui.circleBg(Ui.ERROR);
         View statusDot = new View(this);
         statusDot.setBackground(panelStatusDotBg);
@@ -264,24 +289,38 @@ public class OverlayService extends Service {
         panelStatusView.setTextSize(13f);
         panelStatusView.setTypeface(Ui.bodyFont(this));
         panelStatusView.setTextColor(Ui.TEXT_VAR);
+        panelStatusView.setBackgroundColor(Ui.CARD);
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         statusLp.leftMargin = dp(8);
         statusRow.addView(panelStatusView, statusLp);
         panelView.addView(statusRow);
 
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        // One action per row, full width: the old single row of four
+        // weight-shared buttons squeezed "Buka Aplikasi" into ~92dp on
+        // a 360dp screen, where its label wrapped and the row's height
+        // lurched between states. Rows now swap as whole units per
+        // connection state (see refreshPanel).
+        panelConnectRow = new LinearLayout(this);
+        panelConnectRow.setOrientation(LinearLayout.HORIZONTAL);
         panelConnectBtn = pillButton("HUBUNGKAN", Ui.PRIMARY, Ui.ON_PRIMARY);
         panelConnectBtn.setOnClickListener(v -> connectFromPanel());
-        btnRow.addView(panelConnectBtn, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        panelConnectRow.addView(panelConnectBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        panelView.addView(panelConnectRow);
+
+        panelActionRow = new LinearLayout(this);
+        panelActionRow.setOrientation(LinearLayout.HORIZONTAL);
         panelStartBtn = pillButton("Mulai", Ui.PRIMARY_CONTAINER, Ui.ON_PRIMARY_CONTAINER);
         panelStartBtn.setOnClickListener(v -> startBotFromPanel());
-        btnRow.addView(panelStartBtn, rowButtonLp());
+        panelActionRow.addView(panelStartBtn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         panelStopBtn = pillButton("Stop", Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER);
         panelStopBtn.setOnClickListener(v -> stopBotFromPanel());
-        btnRow.addView(panelStopBtn, rowButtonLp());
+        panelActionRow.addView(panelStopBtn, rowButtonLp());
+        panelView.addView(panelActionRow);
+
         Button openBtn = pillButton("Buka Aplikasi", Ui.CARD_HIGHEST, Ui.TEXT);
         openBtn.setOnClickListener(v -> {
             Intent intent = new Intent(this, MainActivity.class)
@@ -289,8 +328,11 @@ public class OverlayService extends Service {
             startActivity(intent);
             setPanelVisible(false);
         });
-        btnRow.addView(openBtn, rowButtonLp());
-        panelView.addView(btnRow);
+        LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        openLp.topMargin = dp(8);
+        panelView.addView(openBtn, openLp);
 
         LinearLayout logPanel = new LinearLayout(this);
         logPanel.setOrientation(LinearLayout.VERTICAL);
@@ -300,14 +342,18 @@ public class OverlayService extends Service {
         panelLogView.setTextSize(10f);
         panelLogView.setTypeface(Ui.monoFont(this));
         panelLogView.setTextColor(Ui.TEXT_VAR);
+        panelLogView.setBackgroundColor(Ui.BG);
         panelLogScroll = new ScrollView(this);
         panelLogScroll.addView(panelLogView);
         logPanel.addView(panelLogScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(150));
-        logLp.topMargin = dp(12);
-        panelView.addView(logPanel, logLp);
+        // Height is state-driven in refreshPanel (compact while there
+        // is no log to show, tall once the bot is running); 64dp is the
+        // collapsed default so an empty box never dominates the panel.
+        panelLogLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(64));
+        panelLogLp.topMargin = dp(12);
+        panelView.addView(logPanel, panelLogLp);
 
         int panelWidth = Math.min(dp(320),
                 getResources().getDisplayMetrics().widthPixels - dp(24));
@@ -332,6 +378,8 @@ public class OverlayService extends Service {
         Button button = new Button(this);
         button.setText(text);
         button.setTextSize(12f);
+        button.setSingleLine(true);
+        button.setEllipsize(TextUtils.TruncateAt.END);
         Ui.stylePillButton(this, button, fill, textColor);
         button.setPadding(dp(8), dp(8), dp(8), dp(8));
         button.setMinWidth(0);
@@ -410,7 +458,24 @@ public class OverlayService extends Service {
                     Math.max(0, dm.heightPixels - dp(320)));
             windowManager.updateViewLayout(panelView, panelParams);
             panelView.setVisibility(View.VISIBLE);
+            // Re-read the connection (and auto-bind when permission was
+            // granted outside the app) before rendering, so the panel
+            // never opens on a stale state.
+            if (botConnection != null) botConnection.refresh();
             refreshPanel();
+            // The coarse clamp above guesses the panel height; correct
+            // it with the measured height once laid out so the panel's
+            // bottom edge can never run off the screen.
+            panelView.post(() -> {
+                int h = panelView.getHeight();
+                if (h <= 0 || !panelVisible) return;
+                DisplayMetrics m = getResources().getDisplayMetrics();
+                int maxY = Math.max(0, m.heightPixels - h - dp(8));
+                if (panelParams.y > maxY) {
+                    panelParams.y = maxY;
+                    windowManager.updateViewLayout(panelView, panelParams);
+                }
+            });
             handler.removeCallbacks(logRefresher);
             handler.postDelayed(logRefresher, 3000);
         } else {
@@ -506,24 +571,32 @@ public class OverlayService extends Service {
                     break;
             }
         }
-        // HUBUNGKAN only while unconnected; Mulai/Stop only once READY.
-        panelConnectBtn.setVisibility(ready ? View.GONE : View.VISIBLE);
-        panelStartBtn.setVisibility(ready ? View.VISIBLE : View.GONE);
-        panelStopBtn.setVisibility(ready ? View.VISIBLE : View.GONE);
-        // When HUBUNGKAN hides, Mulai becomes the first button in the row.
-        LinearLayout.LayoutParams startLp =
-                (LinearLayout.LayoutParams) panelStartBtn.getLayoutParams();
-        if (startLp != null) startLp.leftMargin = ready ? 0 : dp(6);
+        // Whole rows swap per state: HUBUNGKAN (full width) while
+        // unconnected, Mulai/Stop once READY. Buka Aplikasi is always
+        // visible on its own row below them.
+        panelConnectRow.setVisibility(ready ? View.GONE : View.VISIBLE);
+        panelActionRow.setVisibility(ready ? View.VISIBLE : View.GONE);
         if (!ready) {
+            setPanelLogHeight(false);
             switch (state) {
                 case NO_BINDER:
                     panelStatusView.setText(
                             "Shizuku: belum aktif — nyalakan Shizuku, lalu tekan HUBUNGKAN.");
                     break;
                 case BINDER_NO_PERMISSION:
-                    panelStatusView.setText(botConnection.isPermissionDenied()
-                            ? "Izin Shizuku ditolak — tekan HUBUNGKAN untuk mencoba lagi."
-                            : "Shizuku: aktif — tekan HUBUNGKAN untuk menyambung.");
+                    if (botConnection.isPermissionDenied()) {
+                        panelStatusView.setText(
+                                "Izin Shizuku ditolak — tekan HUBUNGKAN untuk mencoba lagi.");
+                    } else if (botConnection.isConnecting()) {
+                        panelStatusView.setText("Menghubungkan ke Shizuku…");
+                    } else if (botConnection.getLastErrorMessage() != null) {
+                        panelStatusView.setText("Gagal menghubungkan: "
+                                + botConnection.getLastErrorMessage()
+                                + " — tekan HUBUNGKAN untuk mencoba lagi.");
+                    } else {
+                        panelStatusView.setText(
+                                "Shizuku: aktif — tekan HUBUNGKAN untuk menyambung.");
+                    }
                     break;
                 default:
                     break;
@@ -532,9 +605,20 @@ public class OverlayService extends Service {
         }
         panelStatusView.setText(botConnection.isRunning() ? "Bot: berjalan" : "Bot: berhenti");
         String log = botConnection.tailLog(1500);
+        setPanelLogHeight(log != null && !log.trim().isEmpty());
         if (log != null && panelLogView != null) {
             panelLogView.setText(log);
             panelLogScroll.post(() -> panelLogScroll.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
+    /** Compact log well (64dp) until there is log output worth showing. */
+    private void setPanelLogHeight(boolean expanded) {
+        if (panelLogLp == null) return;
+        int target = dp(expanded ? 150 : 64);
+        if (panelLogLp.height != target) {
+            panelLogLp.height = target;
+            if (panelView != null) panelView.requestLayout();
         }
     }
 }

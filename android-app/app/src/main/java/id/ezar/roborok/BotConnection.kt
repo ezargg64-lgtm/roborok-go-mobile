@@ -69,6 +69,10 @@ class BotConnection private constructor(context: Context) {
     var isPermissionDenied = false
         private set
 
+    /** True while a user-service bind is in flight. */
+    val isConnecting: Boolean
+        get() = bindInFlight
+
     var lastErrorMessage: String? = null
         private set
 
@@ -108,7 +112,11 @@ class BotConnection private constructor(context: Context) {
     private val permissionListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode != PERMISSION_REQUEST_CODE) return@OnRequestPermissionResultListener
-            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+            // Re-check the real permission state instead of trusting
+            // the callback value alone: the grant may have been made
+            // (or revoked) in Shizuku's own app-management screen, and
+            // the UIs must render what Shizuku actually holds now.
+            if (grantResult == PackageManager.PERMISSION_GRANTED || hasPermission()) {
                 isPermissionDenied = false
                 bindUserService()
             } else {
@@ -155,9 +163,23 @@ class BotConnection private constructor(context: Context) {
         }
     }
 
-    /** Recompute the state from Shizuku right now and notify on change. */
+    /**
+     * Recompute the state from Shizuku right now and notify on change.
+     * Also completes a connection the user already authorized elsewhere:
+     * when the binder is alive and permission is already granted (for
+     * example granted from Shizuku's own app-management list, where no
+     * callback reaches this app) but the user service is not bound yet,
+     * bind now so the state can reach READY without another tap. This
+     * never triggers a permission request; asking stays in connect().
+     */
     fun refresh() {
         updateState(false)
+        if (state == State.BINDER_NO_PERMISSION && service == null &&
+            !bindInFlight && hasPermission()
+        ) {
+            bindUserService()
+            updateState(false)
+        }
     }
 
     private fun computeState(): State {

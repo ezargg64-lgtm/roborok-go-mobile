@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -66,10 +67,14 @@ class OverlayService : Service() {
     private lateinit var panelStatusView: TextView
     private lateinit var panelLogView: TextView
     private lateinit var panelLogScroll: ScrollView
+    private lateinit var panelLogLp: LinearLayout.LayoutParams
+    private lateinit var panelConnectRow: LinearLayout
+    private lateinit var panelActionRow: LinearLayout
     private lateinit var panelConnectBtn: Button
     private lateinit var panelStartBtn: Button
     private lateinit var panelStopBtn: Button
     private var panelVisible = false
+    private var viewsAttached = false
 
     private lateinit var botConnection: BotConnection
 
@@ -98,11 +103,18 @@ class OverlayService : Service() {
             stopSelf()
             return
         }
-        buildIcon()
-        buildPanel()
+        // Build and attach exactly once per service instance. The panel
+        // and icon are constructed a single time here; expanding and
+        // collapsing the panel later only toggles its visibility, and
+        // nothing ever re-adds views or children (a second addView of
+        // the same view would throw anyway — the guards below make the
+        // invariant structural rather than incidental).
+        if (!::iconView.isInitialized) buildIcon()
+        if (!::panelView.isInitialized) buildPanel()
         try {
             windowManager.addView(iconView, iconParams)
             windowManager.addView(panelView, panelParams)
+            viewsAttached = true
         } catch (e: Exception) {
             // Overlay permission revoked while running, etc.
             stopSelf()
@@ -124,8 +136,17 @@ class OverlayService : Service() {
             // shared process-wide and stays up for MainActivity.
             botConnection.removeListener(connectionListener)
         }
-        if (::iconView.isInitialized) windowManager.removeView(iconView)
-        if (::panelView.isInitialized) windowManager.removeView(panelView)
+        if (viewsAttached) {
+            try {
+                if (::iconView.isInitialized) windowManager.removeView(iconView)
+            } catch (_: Exception) {
+            }
+            try {
+                if (::panelView.isInitialized) windowManager.removeView(panelView)
+            } catch (_: Exception) {
+            }
+            viewsAttached = false
+        }
         super.onDestroy()
     }
 
@@ -209,16 +230,22 @@ class OverlayService : Service() {
     }
 
     private fun buildPanel() {
+        // Fully opaque card color. The panel used to be 0xF2 (95%)
+        // translucent, which let the visually near-identical MainActivity
+        // underneath (Mulai Bot / Stop pills, its Status line, its log
+        // panel) bleed through at offset positions — the "ghosted,
+        // duplicated" rendering in the owner's screen recording. An
+        // opaque surface makes that class of artifact impossible.
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
-            setColor(0xF2141A20.toInt())
+            setColor(Ui.CARD)
             setStroke(dp(1), Ui.OUTLINE_VAR)
         }
 
         panelView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(16))
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             background = bg
             visibility = View.GONE
         }
@@ -249,7 +276,7 @@ class OverlayService : Service() {
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, dp(12))
+            setPadding(0, dp(12), 0, dp(12))
         }
         panelStatusDotBg = Ui.circleBg(Ui.ERROR)
         statusRow.addView(View(this).apply {
@@ -259,27 +286,44 @@ class OverlayService : Service() {
             textSize = 13f
             typeface = Ui.bodyFont(this@OverlayService)
             setTextColor(Ui.TEXT_VAR)
+            setBackgroundColor(Ui.CARD)
         }
         statusRow.addView(panelStatusView, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = dp(8) })
         panelView.addView(statusRow)
 
-        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        // One action per row, full width: the old single row of four
+        // weight-shared buttons squeezed "Buka Aplikasi" into ~92dp on
+        // a 360dp screen, where its label wrapped and the row's height
+        // lurched between states. Rows now swap as whole units per
+        // connection state (see refreshPanel).
+        panelConnectRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
         panelConnectBtn = pillButton("HUBUNGKAN", Ui.PRIMARY, Ui.ON_PRIMARY).apply {
             setOnClickListener { connectFromPanel() }
         }
-        btnRow.addView(panelConnectBtn, LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        panelConnectRow.addView(panelConnectBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+        panelView.addView(panelConnectRow)
+
+        panelActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
         panelStartBtn = pillButton("Mulai", Ui.PRIMARY_CONTAINER, Ui.ON_PRIMARY_CONTAINER).apply {
             setOnClickListener { startBotFromPanel() }
         }
-        btnRow.addView(panelStartBtn, rowButtonLp())
+        panelActionRow.addView(panelStartBtn, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         panelStopBtn = pillButton("Stop", Ui.ERROR_CONTAINER, Ui.ON_ERROR_CONTAINER).apply {
             setOnClickListener { stopBotFromPanel() }
         }
-        btnRow.addView(panelStopBtn, rowButtonLp())
-        btnRow.addView(pillButton("Buka Aplikasi", Ui.CARD_HIGHEST, Ui.TEXT).apply {
+        panelActionRow.addView(panelStopBtn, rowButtonLp())
+        panelView.addView(panelActionRow)
+
+        panelView.addView(pillButton("Buka Aplikasi", Ui.CARD_HIGHEST, Ui.TEXT).apply {
             setOnClickListener {
                 startActivity(
                     Intent(this@OverlayService, MainActivity::class.java)
@@ -287,8 +331,10 @@ class OverlayService : Service() {
                 )
                 setPanelVisible(false)
             }
-        }, rowButtonLp())
-        panelView.addView(btnRow)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
 
         val logPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -299,13 +345,18 @@ class OverlayService : Service() {
             textSize = 10f
             typeface = Ui.monoFont(this@OverlayService)
             setTextColor(Ui.TEXT_VAR)
+            setBackgroundColor(Ui.BG)
         }
         panelLogScroll = ScrollView(this).apply { addView(panelLogView) }
         logPanel.addView(panelLogScroll, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        panelView.addView(logPanel, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(150)
-        ).apply { topMargin = dp(12) })
+        // Height is state-driven in refreshPanel (compact while there
+        // is no log to show, tall once the bot is running); 64dp is the
+        // collapsed default so an empty box never dominates the panel.
+        panelLogLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(64)
+        ).apply { topMargin = dp(12) }
+        panelView.addView(logPanel, panelLogLp)
 
         val panelWidth = minOf(dp(320), resources.displayMetrics.widthPixels - dp(24))
         panelParams = WindowManager.LayoutParams(
@@ -328,6 +379,8 @@ class OverlayService : Service() {
     private fun pillButton(text: String, fill: Int, textColor: Int): Button = Button(this).apply {
         this.text = text
         textSize = 12f
+        setSingleLine(true)
+        ellipsize = TextUtils.TruncateAt.END
         Ui.stylePillButton(this@OverlayService, this, fill, textColor)
         setPadding(dp(8), dp(8), dp(8), dp(8))
         minWidth = 0
@@ -404,7 +457,25 @@ class OverlayService : Service() {
             )
             windowManager.updateViewLayout(panelView, panelParams)
             panelView.visibility = View.VISIBLE
+            // Re-read the connection (and auto-bind when permission was
+            // granted outside the app) before rendering, so the panel
+            // never opens on a stale state.
+            if (::botConnection.isInitialized) botConnection.refresh()
             refreshPanel()
+            // The coarse clamp above guesses the panel height; correct
+            // it with the measured height once laid out so the panel's
+            // bottom edge can never run off the screen.
+            panelView.post {
+                val h = panelView.height
+                if (h > 0 && panelVisible) {
+                    val m = resources.displayMetrics
+                    val maxY = maxOf(0, m.heightPixels - h - dp(8))
+                    if (panelParams.y > maxY) {
+                        panelParams.y = maxY
+                        windowManager.updateViewLayout(panelView, panelParams)
+                    }
+                }
+            }
             handler.removeCallbacks(logRefresher)
             handler.postDelayed(logRefresher, 3000)
         } else {
@@ -486,33 +557,47 @@ class OverlayService : Service() {
                 else -> Ui.ERROR
             }
         )
-        // HUBUNGKAN only while unconnected; Mulai/Stop only once READY.
-        panelConnectBtn.visibility = if (ready) View.GONE else View.VISIBLE
-        panelStartBtn.visibility = if (ready) View.VISIBLE else View.GONE
-        panelStopBtn.visibility = if (ready) View.VISIBLE else View.GONE
-        // When HUBUNGKAN hides, Mulai becomes the first button in the row.
-        (panelStartBtn.layoutParams as? LinearLayout.LayoutParams)?.let {
-            it.leftMargin = if (ready) 0 else dp(6)
-        }
+        // Whole rows swap per state: HUBUNGKAN (full width) while
+        // unconnected, Mulai/Stop once READY. Buka Aplikasi is always
+        // visible on its own row below them.
+        panelConnectRow.visibility = if (ready) View.GONE else View.VISIBLE
+        panelActionRow.visibility = if (ready) View.VISIBLE else View.GONE
         if (!ready) {
+            setPanelLogHeight(false)
             panelStatusView.text = when (state) {
                 BotConnection.State.NO_BINDER ->
                     "Shizuku: belum aktif — nyalakan Shizuku, lalu tekan HUBUNGKAN."
-                BotConnection.State.BINDER_NO_PERMISSION ->
-                    if (botConnection.isPermissionDenied) {
+                BotConnection.State.BINDER_NO_PERMISSION -> when {
+                    botConnection.isPermissionDenied ->
                         "Izin Shizuku ditolak — tekan HUBUNGKAN untuk mencoba lagi."
-                    } else {
+                    botConnection.isConnecting ->
+                        "Menghubungkan ke Shizuku…"
+                    botConnection.lastErrorMessage != null ->
+                        "Gagal menghubungkan: " + botConnection.lastErrorMessage +
+                            " — tekan HUBUNGKAN untuk mencoba lagi."
+                    else ->
                         "Shizuku: aktif — tekan HUBUNGKAN untuk menyambung."
-                    }
+                }
                 BotConnection.State.READY -> "" // unreachable, handled above
             }
             return
         }
         panelStatusView.text = if (botConnection.isRunning()) "Bot: berjalan" else "Bot: berhenti"
         val log = botConnection.tailLog(1500)
+        setPanelLogHeight(!log.isNullOrBlank())
         if (log != null) {
             panelLogView.text = log
             panelLogScroll.post { panelLogScroll.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    /** Compact log well (64dp) until there is log output worth showing. */
+    private fun setPanelLogHeight(expanded: Boolean) {
+        if (!::panelLogLp.isInitialized) return
+        val target = dp(if (expanded) 150 else 64)
+        if (panelLogLp.height != target) {
+            panelLogLp.height = target
+            if (::panelView.isInitialized) panelView.requestLayout()
         }
     }
 }

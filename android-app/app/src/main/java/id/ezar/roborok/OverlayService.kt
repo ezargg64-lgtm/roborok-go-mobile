@@ -104,7 +104,11 @@ class OverlayService : Service() {
         prefs = getSharedPreferences(BotConfig.PREFS_NAME, MODE_PRIVATE)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
-        startForegroundWithNotification()
+        if (!startForegroundWithNotification()) {
+            running = false
+            stopSelf()
+            return
+        }
         buildIcon()
         buildPanel()
         try {
@@ -138,7 +142,17 @@ class OverlayService : Service() {
 
     // ---- Foreground notification ----
 
-    private fun startForegroundWithNotification() {
+    private fun startForegroundWithNotification(): Boolean {
+        return try {
+            startForegroundWithNotificationInner()
+        } catch (e: Exception) {
+            // Missing FGS permission/type on some OEM builds, etc. The
+            // service stops instead of crashing the app process.
+            false
+        }
+    }
+
+    private fun startForegroundWithNotificationInner(): Boolean {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "RoboRok Overlay", NotificationManager.IMPORTANCE_LOW)
@@ -164,6 +178,7 @@ class OverlayService : Service() {
         } else {
             startForeground(NOTIF_ID, notification)
         }
+        return true
     }
 
     // ---- Views ----
@@ -372,12 +387,18 @@ class OverlayService : Service() {
 
     private fun connectBotService() {
         if (botService != null) return
-        if (!Shizuku.pingBinder()) return
-        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return
-        botArgs = Shizuku.UserServiceArgs(
-            ComponentName(packageName, RoborokService::class.java.name)
-        ).daemon(false).processNameSuffix("bot").debuggable(false).version(1)
-        Shizuku.bindUserService(botArgs!!, botConnection)
+        // checkSelfPermission/bindUserService throw IllegalStateException
+        // when the Shizuku binder is not (or no longer) received; with
+        // Shizuku stopped the panel simply stays unconnected.
+        try {
+            if (!Shizuku.pingBinder()) return
+            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return
+            botArgs = Shizuku.UserServiceArgs(
+                ComponentName(packageName, RoborokService::class.java.name)
+            ).daemon(false).processNameSuffix("bot").debuggable(false).version(1)
+            Shizuku.bindUserService(botArgs!!, botConnection)
+        } catch (_: Exception) {
+        }
     }
 
     private fun startBotFromPanel() {

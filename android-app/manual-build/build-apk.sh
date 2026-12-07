@@ -4,8 +4,8 @@
 # Usage: bash build-apk.sh [versionCode] [versionName]
 set -euo pipefail
 
-VERSION_CODE="${1:-5}"
-VERSION_NAME="${2:-0.5.0}"
+VERSION_CODE="${1:-6}"
+VERSION_NAME="${2:-0.5.1}"
 
 export JAVA_HOME="$HOME/.local/jdk"
 export PATH="$JAVA_HOME/bin:$HOME/.local/go/bin:$PATH"
@@ -51,6 +51,7 @@ javac -encoding UTF-8 -source 11 -target 11 \
   -cp "$ANDROID_JAR:$WORK/libs/shizuku-api.jar:$WORK/libs/shizuku-provider.jar" \
   -d "$WORK/classes" \
   "$REPO/android-app/manual-src/id/ezar/roborok/MainActivity.java" \
+  "$REPO/android-app/manual-src/id/ezar/roborok/RoborokApp.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/RoborokService.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/BotConfig.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/OverlayService.java" \

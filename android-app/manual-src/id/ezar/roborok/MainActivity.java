@@ -1,6 +1,7 @@
 package id.ezar.roborok;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
@@ -31,6 +32,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -253,7 +257,12 @@ public class MainActivity extends Activity {
 
         restorePrefs();
         attachSaveListeners();
-        Shizuku.addRequestPermissionResultListener(permissionListener);
+        try {
+            Shizuku.addRequestPermissionResultListener(permissionListener);
+        } catch (Throwable ignored) {
+            // Shizuku bookkeeping must never crash the launch.
+        }
+        showStoredCrashReport();
     }
 
     private TextView sectionHeader(String text) {
@@ -279,8 +288,42 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        Shizuku.removeRequestPermissionResultListener(permissionListener);
+        try {
+            Shizuku.removeRequestPermissionResultListener(permissionListener);
+        } catch (Throwable ignored) {
+        }
         super.onDestroy();
+    }
+
+    // ---- Crash report from a previous launch (written by RoborokApp) ----
+
+    private void showStoredCrashReport() {
+        try {
+            File file = RoborokApp.crashFile(this);
+            if (!file.isFile() || file.length() == 0) return;
+            String trace = new String(Files.readAllBytes(file.toPath()),
+                    StandardCharsets.UTF_8);
+            // Clear first so a crash while showing it cannot loop forever.
+            file.delete();
+            if (trace.length() > 12000) {
+                trace = trace.substring(0, 12000) + "\n…(dipotong)";
+            }
+            logView.setText("=== Laporan error terakhir ===\n" + trace);
+            TextView text = new TextView(this);
+            text.setText(trace);
+            text.setTextSize(11f);
+            text.setTypeface(Typeface.MONOSPACE);
+            text.setPadding(40, 24, 40, 24);
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(text);
+            new AlertDialog.Builder(this)
+                    .setTitle("Laporan error terakhir")
+                    .setView(scroll)
+                    .setPositiveButton("Tutup", null)
+                    .show();
+        } catch (Exception ignored) {
+            // The reporter must never crash the launch it is reporting on.
+        }
     }
 
     // ---- Persistence (SharedPreferences) ----
@@ -380,17 +423,26 @@ public class MainActivity extends Activity {
     }
 
     private void connectShizuku() {
-        if (!Shizuku.pingBinder()) {
-            shizukuStatusView.setText("Shizuku: belum aktif");
-            setStatus("Shizuku belum aktif. Buka aplikasi Shizuku dan aktifkan dulu (wireless debugging / ADB), lalu coba lagi.");
-            return;
-        }
-        if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-            bindService();
-        } else {
-            Shizuku.requestPermission(0);
-            shizukuStatusView.setText("Shizuku: menunggu izin…");
-            setStatus("Menunggu izin Shizuku…");
+        // Every Shizuku call except pingBinder() goes through
+        // requireService() and throws IllegalStateException when the binder
+        // is not (or no longer) received. With Shizuku stopped that must
+        // only degrade the status text, never crash.
+        try {
+            if (!Shizuku.pingBinder()) {
+                shizukuStatusView.setText("Shizuku: belum aktif");
+                setStatus("Shizuku belum aktif. Buka aplikasi Shizuku dan aktifkan dulu (wireless debugging / ADB), lalu coba lagi.");
+                return;
+            }
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                bindService();
+            } else {
+                Shizuku.requestPermission(0);
+                shizukuStatusView.setText("Shizuku: menunggu izin…");
+                setStatus("Menunggu izin Shizuku…");
+            }
+        } catch (RuntimeException e) {
+            shizukuStatusView.setText("Shizuku: error");
+            setStatus("Gagal menghubungi Shizuku: " + e.getMessage());
         }
     }
 
@@ -417,8 +469,14 @@ public class MainActivity extends Activity {
     }
 
     private void startOverlayService() {
-        startForegroundService(new Intent(this, OverlayService.class));
-        overlayStatusView.setText("Overlay: aktif");
+        try {
+            startForegroundService(new Intent(this, OverlayService.class));
+            overlayStatusView.setText("Overlay: aktif");
+        } catch (RuntimeException e) {
+            // ForegroundServiceStartNotAllowedException and MIUI quirks
+            // land here; the toggle stays on and the next onResume retries.
+            overlayStatusView.setText("Overlay: gagal dimulai (" + e.getMessage() + ")");
+        }
     }
 
     private void updateOverlayStatus() {
@@ -447,8 +505,13 @@ public class MainActivity extends Activity {
         Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(
                 new ComponentName(getPackageName(), RoborokService.class.getName()))
                 .daemon(false).processNameSuffix("bot").debuggable(false).version(1);
-        Shizuku.bindUserService(args, connection);
-        setStatus("Menghubungkan ke proses Shizuku…");
+        try {
+            Shizuku.bindUserService(args, connection);
+            setStatus("Menghubungkan ke proses Shizuku…");
+        } catch (RuntimeException e) {
+            shizukuStatusView.setText("Shizuku: error");
+            setStatus("Gagal menghubungkan ke Shizuku: " + e.getMessage());
+        }
     }
 
     private void startBot() {

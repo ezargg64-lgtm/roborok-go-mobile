@@ -250,9 +250,18 @@ public class MainActivity extends Activity {
                         .put("preferred_civilization", civilization)
                         .put("claim_quests", true)
                         .put("claim_only_main_quest", false)
-                        .put("enable_scout_micromanagement", true)));
+                        .put("enable_scout_micromanagement", true)
+                        .put("collect_resources", true)
+                        .put("gather_resources", true)
+                        .put("farm_barbarians", true)
+                        .put("enable_captcha_guard", true)
+                        // Detection-blocked in the core for now; keep off.
+                        .put("produce_materials", false)
+                        .put("buy_mystery_merchant", false)));
         root.put("gameplay", new JSONObject()
                 .put("adb_path", "local")
+                .put("barbarian_level", 1)
+                .put("gather_resource_type", "any")
                 .put("startup_tasks", new JSONArray(new String[]{"clear_trees", "recruit_second_builder"}))
                 .put("max_city_hall_level", 25)
                 .put("preferred_alliance", "")

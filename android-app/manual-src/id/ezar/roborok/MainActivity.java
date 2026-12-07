@@ -2,15 +2,18 @@ package id.ezar.roborok;
 
 import android.app.Activity;
 import android.content.ComponentName;
+import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.RemoteException;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -59,6 +62,8 @@ public class MainActivity extends Activity {
     private Spinner gatherTypeSpinner;
     private final Map<String, Switch> featureSwitches = new LinkedHashMap<>();
     private TextView shizukuStatusView;
+    private TextView overlayStatusView;
+    private Switch overlaySwitch;
     private TextView statusView;
     private TextView logView;
     private IRoborokService service;
@@ -122,6 +127,16 @@ public class MainActivity extends Activity {
         connectBtn.setText("Hubungkan Shizuku");
         connectBtn.setOnClickListener(v -> connectShizuku());
         root.addView(connectBtn);
+
+        overlayStatusView = new TextView(this);
+        overlayStatusView.setText("Overlay: nonaktif");
+        overlayStatusView.setTextSize(14f);
+        root.addView(overlayStatusView);
+
+        overlaySwitch = new Switch(this);
+        overlaySwitch.setText("Ikon mengambang (overlay)");
+        overlaySwitch.setTextSize(14f);
+        root.addView(overlaySwitch);
 
         // ---- Roboflow ----
         root.addView(sectionHeader("Roboflow"));
@@ -227,6 +242,12 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        updateOverlayStatus();
+    }
+
+    @Override
     protected void onPause() {
         savePrefs();
         super.onPause();
@@ -249,6 +270,7 @@ public class MainActivity extends Activity {
             featureSwitches.get(key).setChecked(prefs.getBoolean(key, def));
         }
         barbLevelInput.setText(String.valueOf(prefs.getInt("barbarian_level", 1)));
+        overlaySwitch.setChecked(prefs.getBoolean("overlay_enabled", false));
         String gather = prefs.getString("gather_resource_type", "any");
         for (int i = 0; i < GATHER_TYPES.length; i++) {
             if (GATHER_TYPES[i].equals(gather)) {
@@ -262,6 +284,10 @@ public class MainActivity extends Activity {
         for (Switch sw : featureSwitches.values()) {
             sw.setOnCheckedChangeListener((buttonView, isChecked) -> savePrefs());
         }
+        // Attached here (after restorePrefs) so restoring the saved state
+        // does not trigger the permission flow.
+        overlaySwitch.setOnCheckedChangeListener(
+                (buttonView, isChecked) -> onOverlayToggle(isChecked));
         gatherTypeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -315,6 +341,51 @@ public class MainActivity extends Activity {
             Shizuku.requestPermission(0);
             shizukuStatusView.setText("Shizuku: menunggu izin…");
             setStatus("Menunggu izin Shizuku…");
+        }
+    }
+
+    // ---- Floating overlay ----
+
+    private void onOverlayToggle(boolean enabled) {
+        prefs.edit().putBoolean("overlay_enabled", enabled).apply();
+        if (!enabled) {
+            stopService(new Intent(this, OverlayService.class));
+            overlayStatusView.setText("Overlay: nonaktif");
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            // Ask for the "display over other apps" permission; onResume
+            // picks it up once granted.
+            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+            overlayStatusView.setText(
+                    "Overlay: berikan izin \"Tampil di atas aplikasi lain\", lalu kembali ke sini.");
+            return;
+        }
+        startOverlayService();
+    }
+
+    private void startOverlayService() {
+        startForegroundService(new Intent(this, OverlayService.class));
+        overlayStatusView.setText("Overlay: aktif");
+    }
+
+    private void updateOverlayStatus() {
+        if (overlayStatusView == null) return;
+        if (!prefs.getBoolean("overlay_enabled", false)) {
+            overlayStatusView.setText("Overlay: nonaktif");
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            overlayStatusView.setText(
+                    "Overlay: izin belum diberikan — matikan lalu nyalakan lagi saklarnya untuk membuka pengaturan izin.");
+            return;
+        }
+        if (!OverlayService.isRunning()) {
+            startOverlayService();
+        } else {
+            overlayStatusView.setText("Overlay: aktif");
         }
     }
 
@@ -387,49 +458,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    // buildConfig reads the current UI state (fields, switches, spinner).
+    // The config JSON is built by BotConfig from the persisted preferences,
+    // so MainActivity and OverlayService emit identical config. startBot()
+    // calls savePrefs() first, so the current UI state is already persisted.
     private String buildConfig() throws JSONException {
-        String apiKey = apiKeyInput.getText().toString().trim();
-        String civ = civInput.getText().toString().trim();
-        if (civ.isEmpty()) civ = "china";
-        Object gather = gatherTypeSpinner.getSelectedItem();
-
-        JSONObject buildingLevels = new JSONObject();
-        for (String b : new String[]{
-                "city_hall", "barracks", "archery_range", "stable", "siege_workshop", "academy"
-        }) buildingLevels.put(b, 25);
-        JSONObject troopLevels = new JSONObject();
-        for (String t : new String[]{"infantry", "archers", "cavalry", "siege"})
-            troopLevels.put(t, 0);
-
-        JSONObject instance = new JSONObject()
-                .put("device_id", "local")
-                .put("preferred_civilization", civ);
-        for (Map.Entry<String, Switch> e : featureSwitches.entrySet()) {
-            instance.put(e.getKey(), e.getValue().isChecked());
-        }
-
-        JSONObject root = new JSONObject();
-        root.put("global", new JSONObject()
-                .put("roboflow_api_key", apiKey)
-                .put("roboflow_tutorial_model_id", "rok_tutorial/1")
-                .put("roboflow_gameplay_model_id", "rok_gameplay/1")
-                .put("refresh_interval_ms", 1000)
-                .put("report_endpoint", "http://localhost:3000/api/stats")
-                .put("reporting_interval_s", 300));
-        root.put("instances", new JSONObject().put("phone", instance));
-        root.put("gameplay", new JSONObject()
-                .put("adb_path", "local")
-                .put("barbarian_level", parseBarbLevel())
-                .put("gather_resource_type", gather == null ? "any" : gather.toString())
-                .put("startup_tasks", new JSONArray(new String[]{"clear_trees", "recruit_second_builder"}))
-                .put("max_city_hall_level", 25)
-                .put("preferred_alliance", "")
-                .put("join_random_alliance", true)
-                .put("research_path", new JSONArray(new String[]{
-                        "agriculture", "military_science", "iron_working", "mathematics"}))
-                .put("building_levels", buildingLevels)
-                .put("troop_levels", troopLevels));
-        return root.toString();
+        return BotConfig.build(prefs);
     }
 }

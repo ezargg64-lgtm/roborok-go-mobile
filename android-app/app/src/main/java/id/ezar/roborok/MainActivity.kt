@@ -2,14 +2,17 @@ package id.ezar.roborok
 
 import android.app.Activity
 import android.content.ComponentName
+import android.content.Intent
 import android.content.ServiceConnection
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -55,6 +58,8 @@ class MainActivity : Activity() {
     private lateinit var gatherTypeSpinner: Spinner
     private val featureSwitches = LinkedHashMap<String, Switch>()
     private lateinit var shizukuStatusView: TextView
+    private lateinit var overlayStatusView: TextView
+    private lateinit var overlaySwitch: Switch
     private lateinit var statusView: TextView
     private lateinit var logView: TextView
     private var service: IRoborokService? = null
@@ -114,6 +119,17 @@ class MainActivity : Activity() {
             text = "Hubungkan Shizuku"
             setOnClickListener { connectShizuku() }
         })
+
+        overlayStatusView = TextView(this).apply {
+            text = "Overlay: nonaktif"
+            textSize = 14f
+        }
+        root.addView(overlayStatusView)
+        overlaySwitch = Switch(this).apply {
+            text = "Ikon mengambang (overlay)"
+            textSize = 14f
+        }
+        root.addView(overlaySwitch)
 
         // ---- Roboflow ----
         root.addView(sectionHeader("Roboflow"))
@@ -213,6 +229,11 @@ class MainActivity : Activity() {
         setPadding(0, 36, 0, 8)
     }
 
+    override fun onResume() {
+        super.onResume()
+        updateOverlayStatus()
+    }
+
     override fun onPause() {
         savePrefs()
         super.onPause()
@@ -233,6 +254,7 @@ class MainActivity : Activity() {
                 prefs.getBoolean(feature.key, feature.default)
         }
         barbLevelInput.setText(prefs.getInt("barbarian_level", 1).toString())
+        overlaySwitch.isChecked = prefs.getBoolean("overlay_enabled", false)
         val gather = prefs.getString("gather_resource_type", "any")
         val idx = GATHER_TYPES.indexOf(gather)
         if (idx >= 0) gatherTypeSpinner.setSelection(idx)
@@ -242,6 +264,9 @@ class MainActivity : Activity() {
         for ((_, sw) in featureSwitches) {
             sw.setOnCheckedChangeListener { _, _ -> savePrefs() }
         }
+        // Attached here (after restorePrefs) so restoring the saved state
+        // does not trigger the permission flow.
+        overlaySwitch.setOnCheckedChangeListener { _, isChecked -> onOverlayToggle(isChecked) }
         gatherTypeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 savePrefs()
@@ -289,6 +314,53 @@ class MainActivity : Activity() {
             Shizuku.requestPermission(0)
             shizukuStatusView.text = "Shizuku: menunggu izin…"
             setStatus("Menunggu izin Shizuku…")
+        }
+    }
+
+    // ---- Floating overlay ----
+
+    private fun onOverlayToggle(enabled: Boolean) {
+        prefs.edit().putBoolean("overlay_enabled", enabled).apply()
+        if (!enabled) {
+            stopService(Intent(this, OverlayService::class.java))
+            overlayStatusView.text = "Overlay: nonaktif"
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            // Ask for the "display over other apps" permission; onResume
+            // picks it up once granted.
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+            overlayStatusView.text =
+                "Overlay: berikan izin \"Tampil di atas aplikasi lain\", lalu kembali ke sini."
+            return
+        }
+        startOverlayService()
+    }
+
+    private fun startOverlayService() {
+        startForegroundService(Intent(this, OverlayService::class.java))
+        overlayStatusView.text = "Overlay: aktif"
+    }
+
+    private fun updateOverlayStatus() {
+        if (!::overlayStatusView.isInitialized) return
+        if (!prefs.getBoolean("overlay_enabled", false)) {
+            overlayStatusView.text = "Overlay: nonaktif"
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            overlayStatusView.text =
+                "Overlay: izin belum diberikan — matikan lalu nyalakan lagi saklarnya untuk membuka pengaturan izin."
+            return
+        }
+        if (!OverlayService.running) {
+            startOverlayService()
+        } else {
+            overlayStatusView.text = "Overlay: aktif"
         }
     }
 
@@ -344,54 +416,8 @@ class MainActivity : Activity() {
         }
     }
 
-    // buildConfig reads the current UI state (fields, switches, spinner).
-    private fun buildConfig(): String {
-        val buildingLevels = JSONObject()
-        for (b in listOf(
-            "city_hall", "barracks", "archery_range", "stable", "siege_workshop", "academy"
-        )) buildingLevels.put(b, 25)
-        val troopLevels = JSONObject()
-        for (t in listOf("infantry", "archers", "cavalry", "siege")) troopLevels.put(t, 0)
-
-        val civ = civInput.text.toString().trim().ifEmpty { "china" }
-        val instance = JSONObject().apply {
-            put("device_id", "local")
-            put("preferred_civilization", civ)
-            for ((key, sw) in featureSwitches) {
-                put(key, sw.isChecked)
-            }
-        }
-
-        val root = JSONObject()
-        root.put("global", JSONObject().apply {
-            put("roboflow_api_key", apiKeyInput.text.toString().trim())
-            put("roboflow_tutorial_model_id", "rok_tutorial/1")
-            put("roboflow_gameplay_model_id", "rok_gameplay/1")
-            put("refresh_interval_ms", 1000)
-            put("report_endpoint", "http://localhost:3000/api/stats")
-            put("reporting_interval_s", 300)
-        })
-        root.put("instances", JSONObject().apply {
-            put("phone", instance)
-        })
-        root.put("gameplay", JSONObject().apply {
-            put("adb_path", "local")
-            put("barbarian_level", parseBarbLevel())
-            put(
-                "gather_resource_type",
-                gatherTypeSpinner.selectedItem?.toString() ?: "any"
-            )
-            put("startup_tasks", JSONArray(listOf("clear_trees", "recruit_second_builder")))
-            put("max_city_hall_level", 25)
-            put("preferred_alliance", "")
-            put("join_random_alliance", true)
-            put(
-                "research_path",
-                JSONArray(listOf("agriculture", "military_science", "iron_working", "mathematics"))
-            )
-            put("building_levels", buildingLevels)
-            put("troop_levels", troopLevels)
-        })
-        return root.toString()
-    }
+    // The config JSON is built by BotConfig from the persisted preferences,
+    // so MainActivity and OverlayService emit identical config. startBot()
+    // calls savePrefs() first, so the current UI state is already persisted.
+    private fun buildConfig(): String = BotConfig.build(prefs)
 }

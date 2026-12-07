@@ -4,8 +4,8 @@
 # Usage: bash build-apk.sh [versionCode] [versionName]
 set -euo pipefail
 
-VERSION_CODE="${1:-6}"
-VERSION_NAME="${2:-0.5.1}"
+VERSION_CODE="${1:-7}"
+VERSION_NAME="${2:-0.5.2}"
 
 export JAVA_HOME="$HOME/.local/jdk"
 export PATH="$JAVA_HOME/bin:$HOME/.local/go/bin:$PATH"
@@ -26,13 +26,36 @@ CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags "-s -w" \
   -o android-app/app/src/main/jniLibs/arm64-v8a/libroborok.so .
 ls -la android-app/app/src/main/jniLibs/arm64-v8a/libroborok.so
 
-echo "== 2. Shizuku 13.1.5 jars =="
+echo "== 2. Shizuku 13.1.5 jars (full artifact set) =="
+# Shizuku 13.1.5 is FOUR artifacts, not one: api, provider, shared, aidl.
+# The moe.shizuku.server.* AIDL interfaces (IShizukuApplication$Stub,
+# IShizukuService$Stub, ...) live in dev.rikka.shizuku:aidl, which Gradle
+# pulls in transitively via api/shared. The old pipeline fetched only
+# api+provider, so those classes were missing from the dex and the app
+# died with NoClassDefFoundError on first Shizuku touch (v0.5.1 crash,
+# proven by the in-app crash reporter). Fetch every artifact and feed
+# EVERY jar inside each AAR (classes.jar plus anything under libs/) to
+# javac and d8.
 cd "$WORK/libs"
-for art in api provider; do
+SHIZUKU_JARS=()
+for art in api provider shared aidl; do
   curl -sL -o "$art.aar" "https://repo1.maven.org/maven2/dev/rikka/shizuku/$art/13.1.5/$art-13.1.5.aar"
-  unzip -o -q "$art.aar" classes.jar
-  mv classes.jar "shizuku-$art.jar"
+  mkdir -p "x-$art"
+  unzip -o -q "$art.aar" -d "x-$art"
+  n=0
+  while IFS= read -r jarfile; do
+    n=$((n + 1))
+    dest="shizuku-$art-$n.jar"
+    cp "$jarfile" "$dest"
+    SHIZUKU_JARS+=("$WORK/libs/$dest")
+  done < <(find "x-$art" -name '*.jar' | sort)
+  if [ "$n" -eq 0 ]; then
+    echo "ERROR: no jars found inside $art-13.1.5.aar" >&2
+    exit 1
+  fi
 done
+SHIZUKU_CP="$(IFS=:; echo "${SHIZUKU_JARS[*]}")"
+printf '%s\n' "${SHIZUKU_JARS[@]}"
 ls -la
 
 echo "== 3. Manifest (substitute package) =="
@@ -48,7 +71,7 @@ find "$WORK/gen" -name "*.java"
 
 echo "== 5. javac =="
 javac -encoding UTF-8 -source 11 -target 11 \
-  -cp "$ANDROID_JAR:$WORK/libs/shizuku-api.jar:$WORK/libs/shizuku-provider.jar" \
+  -cp "$ANDROID_JAR:$SHIZUKU_CP" \
   -d "$WORK/classes" \
   "$REPO/android-app/manual-src/id/ezar/roborok/MainActivity.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/RoborokApp.java" \
@@ -60,7 +83,7 @@ javac -encoding UTF-8 -source 11 -target 11 \
 echo "== 6. d8 =="
 cd "$WORK/classes" && jar cf "$WORK/app-classes.jar" . && cd "$WORK"
 "$BT/d8" --lib "$ANDROID_JAR" --output "$WORK/dex" \
-  "$WORK/app-classes.jar" "$WORK/libs/shizuku-api.jar" "$WORK/libs/shizuku-provider.jar"
+  "$WORK/app-classes.jar" "${SHIZUKU_JARS[@]}"
 ls -la "$WORK/dex"
 
 echo "== 7. aapt2 link =="
@@ -93,4 +116,8 @@ echo "== 9. Verify =="
 "$BT/zipalign" -c -p 4 "$REPO/RoboRok.apk" && echo "zipalign OK"
 unzip -l "$REPO/RoboRok.apk"
 ls -la "$REPO/RoboRok.apk"
+
+echo "== 10. Dex completeness check =="
+BT="$BT" bash "$REPO/android-app/manual-build/check-dex.sh" "$REPO/RoboRok.apk"
+
 echo "BUILD OK: $REPO/RoboRok.apk (v$VERSION_NAME, code $VERSION_CODE)"

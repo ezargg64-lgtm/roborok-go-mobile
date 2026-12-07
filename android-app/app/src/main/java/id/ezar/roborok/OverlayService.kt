@@ -397,7 +397,9 @@ class OverlayService : Service() {
                 ComponentName(packageName, RoborokService::class.java.name)
             ).daemon(false).processNameSuffix("bot").debuggable(false).version(1)
             Shizuku.bindUserService(botArgs!!, botConnection)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
+            // Throwable, not Exception: a missing Shizuku library class
+            // surfaces as NoClassDefFoundError (an Error) on first touch.
         }
     }
 

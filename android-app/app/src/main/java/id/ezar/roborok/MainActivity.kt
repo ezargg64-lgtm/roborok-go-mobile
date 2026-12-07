@@ -390,7 +390,10 @@ class MainActivity : Activity() {
         // Every Shizuku call except pingBinder() goes through
         // requireService() and throws IllegalStateException when the binder
         // is not (or no longer) received. With Shizuku stopped that must
-        // only degrade the status text, never crash.
+        // only degrade the status text, never crash. The catch is Throwable,
+        // not Exception: a missing Shizuku library class surfaces as
+        // NoClassDefFoundError (an Error) the moment this code touches the
+        // Shizuku class, and that must degrade the same way.
         try {
             if (!Shizuku.pingBinder()) {
                 shizukuStatusView.text = "Shizuku: belum aktif"
@@ -404,7 +407,7 @@ class MainActivity : Activity() {
                 shizukuStatusView.text = "Shizuku: menunggu izin…"
                 setStatus("Menunggu izin Shizuku…")
             }
-        } catch (e: RuntimeException) {
+        } catch (e: Throwable) {
             shizukuStatusView.text = "Shizuku: error"
             setStatus("Gagal menghubungi Shizuku: " + e.message)
         }
@@ -468,13 +471,17 @@ class MainActivity : Activity() {
             setStatus("Sudah terhubung.")
             return
         }
-        val args = Shizuku.UserServiceArgs(
-            ComponentName(packageName, RoborokService::class.java.name)
-        ).daemon(false).processNameSuffix("bot").debuggable(false).version(1)
         try {
+            // Args construction stays inside the try: merely loading the
+            // Shizuku class can throw NoClassDefFoundError when a Shizuku
+            // library class is missing, and that is an Error, not an
+            // Exception, so the catch is Throwable.
+            val args = Shizuku.UserServiceArgs(
+                ComponentName(packageName, RoborokService::class.java.name)
+            ).daemon(false).processNameSuffix("bot").debuggable(false).version(1)
             Shizuku.bindUserService(args, connection)
             setStatus("Menghubungkan ke proses Shizuku…")
-        } catch (e: RuntimeException) {
+        } catch (e: Throwable) {
             shizukuStatusView.text = "Shizuku: error"
             setStatus("Gagal menghubungkan ke Shizuku: " + e.message)
         }

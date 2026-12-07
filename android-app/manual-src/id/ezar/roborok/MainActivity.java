@@ -426,7 +426,10 @@ public class MainActivity extends Activity {
         // Every Shizuku call except pingBinder() goes through
         // requireService() and throws IllegalStateException when the binder
         // is not (or no longer) received. With Shizuku stopped that must
-        // only degrade the status text, never crash.
+        // only degrade the status text, never crash. The catch is Throwable,
+        // not Exception: a missing Shizuku library class surfaces as
+        // NoClassDefFoundError (an Error) the moment this code touches the
+        // Shizuku class, and that must degrade the same way.
         try {
             if (!Shizuku.pingBinder()) {
                 shizukuStatusView.setText("Shizuku: belum aktif");
@@ -440,7 +443,7 @@ public class MainActivity extends Activity {
                 shizukuStatusView.setText("Shizuku: menunggu izin…");
                 setStatus("Menunggu izin Shizuku…");
             }
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             shizukuStatusView.setText("Shizuku: error");
             setStatus("Gagal menghubungi Shizuku: " + e.getMessage());
         }
@@ -502,13 +505,17 @@ public class MainActivity extends Activity {
             setStatus("Sudah terhubung.");
             return;
         }
-        Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(
-                new ComponentName(getPackageName(), RoborokService.class.getName()))
-                .daemon(false).processNameSuffix("bot").debuggable(false).version(1);
         try {
+            // Args construction stays inside the try: merely loading the
+            // Shizuku class can throw NoClassDefFoundError when a Shizuku
+            // library class is missing, and that is an Error, not an
+            // Exception, so the catch is Throwable.
+            Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(
+                    new ComponentName(getPackageName(), RoborokService.class.getName()))
+                    .daemon(false).processNameSuffix("bot").debuggable(false).version(1);
             Shizuku.bindUserService(args, connection);
             setStatus("Menghubungkan ke proses Shizuku…");
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             shizukuStatusView.setText("Shizuku: error");
             setStatus("Gagal menghubungkan ke Shizuku: " + e.getMessage());
         }

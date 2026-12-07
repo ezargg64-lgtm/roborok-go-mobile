@@ -80,6 +80,14 @@ func RunTutorialAutomation(
 	// If we're in the same state for too many iterations, we might be stuck
 	const maxStuckIterations = 20
 
+	// Backoff state for Roboflow send failures: when the network is
+	// unreachable every attempt fails within milliseconds, and without
+	// pacing the loop would retry (and log) several times a second.
+	// Failed attempts are kept at least roboflowFailureBackoff apart;
+	// any success resets the pacing.
+	var lastRoboflowFailure time.Time
+	const roboflowFailureBackoff = 10 * time.Second
+
 	// Main tutorial automation loop - run until timeout or completion
 	for time.Now().Before(tutorialTimeout) {
 		iterationCount++
@@ -106,10 +114,19 @@ func RunTutorialAutomation(
 		// Send to Roboflow for analysis
 		resp, err := vision.SendToRoboflow(screenshot, roboflowAPIKey, roboflowModelID)
 		if err != nil {
-			log.Printf("Error sending to Roboflow: %v", err)
-			time.Sleep(500 * time.Millisecond)
+			// One log line per failure, credentials redacted (the
+			// error is already redacted at its source; this is a
+			// second pass in case that ever changes).
+			log.Printf("Error sending to Roboflow: %s", vision.OneLine(vision.RedactAPIKey(err.Error())))
+			if !lastRoboflowFailure.IsZero() {
+				if elapsed := time.Since(lastRoboflowFailure); elapsed < roboflowFailureBackoff {
+					time.Sleep(roboflowFailureBackoff - elapsed)
+				}
+			}
+			lastRoboflowFailure = time.Now()
 			continue
 		}
+		lastRoboflowFailure = time.Time{}
 
 		// Convert to common.Detection format
 		var detections []common.Detection

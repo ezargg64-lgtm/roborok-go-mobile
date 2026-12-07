@@ -61,18 +61,22 @@ func SendToRoboflow(imageBytes []byte, apiKey, modelID string) (*RoboflowRespons
 
 	writer.Close()
 
-	// Create and send the request
+	// Create and send the request. Request-construction and send
+	// errors are *url.Error values whose messages embed the full URL
+	// — including the api_key — so they are flattened to redacted
+	// strings: nothing in this module unwraps them, and no caller
+	// that logs them can leak the key.
 	req, err := http.NewRequest("POST", url, body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %s", RedactAPIKey(err.Error()))
 	}
 
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := botHTTPClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to send request: %w", err)
+		return nil, fmt.Errorf("failed to send request: %s", RedactAPIKey(err.Error()))
 	}
 	defer resp.Body.Close()
 

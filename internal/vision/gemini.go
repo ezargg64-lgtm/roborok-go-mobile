@@ -197,7 +197,7 @@ func DetectWithGemini(screenshot []byte, apiKey, model string, labels []string) 
 	req.Header.Set("x-goog-api-key", apiKey)
 
 	// Gemini is slower than Roboflow's dedicated inference; allow 30s.
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := botHTTPClient(30 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to send Gemini request: %w", err)
@@ -274,7 +274,7 @@ func askGemini(screenshot []byte, apiKey, model, prompt string) (string, error) 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", apiKey)
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := botHTTPClient(30 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to send Gemini request: %w", err)

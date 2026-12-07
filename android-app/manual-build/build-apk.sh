@@ -4,8 +4,8 @@
 # Usage: bash build-apk.sh [versionCode] [versionName]
 set -euo pipefail
 
-VERSION_CODE="${1:-8}"
-VERSION_NAME="${2:-0.5.3}"
+VERSION_CODE="${1:-9}"
+VERSION_NAME="${2:-0.5.4}"
 
 export JAVA_HOME="$HOME/.local/jdk"
 export PATH="$JAVA_HOME/bin:$HOME/.local/go/bin:$PATH"
@@ -77,6 +77,7 @@ javac -encoding UTF-8 -source 11 -target 11 \
   "$REPO/android-app/manual-src/id/ezar/roborok/RoborokApp.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/RoborokService.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/BotConfig.java" \
+  "$REPO/android-app/manual-src/id/ezar/roborok/BotConnection.java" \
   "$REPO/android-app/manual-src/id/ezar/roborok/OverlayService.java" \
   "$WORK/gen/id/ezar/roborok/IRoborokService.java"
 

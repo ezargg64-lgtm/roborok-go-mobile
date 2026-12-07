@@ -2,16 +2,12 @@ package id.ezar.roborok
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ComponentName
 import android.content.Intent
-import android.content.ServiceConnection
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
@@ -28,9 +24,8 @@ import android.widget.Switch
 import android.widget.TextView
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
-import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
 
@@ -74,49 +69,36 @@ class MainActivity : Activity() {
     private lateinit var overlaySwitch: Switch
     private lateinit var statusView: TextView
     private lateinit var logView: TextView
-    private var service: IRoborokService? = null
+    private lateinit var botConnection: BotConnection
     private val handler = Handler(Looper.getMainLooper())
 
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service = IRoborokService.Stub.asInterface(binder)
-            shizukuStatusView.text = "Shizuku: terhubung"
+    // BotConnection owns the binder, the permission flow and the single
+    // user-service binding; this screen only renders its state. The
+    // overlay panel renders the same state, so the two can never diverge.
+    private val connectionListener = BotConnection.Listener { state ->
+        renderConnectionState()
+        if (state == BotConnection.State.READY) {
             setStatus("Terhubung ke proses Shizuku. Siap jalan.")
             refreshLog()
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            service = null
-            shizukuStatusView.text = "Shizuku: terputus"
-            setStatus("Proses Shizuku terputus.")
-        }
-    }
-
-    private val permissionListener = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
-        if (grantResult == PackageManager.PERMISSION_GRANTED) {
-            bindService()
-        } else {
-            shizukuStatusView.text = "Shizuku: izin ditolak"
+        } else if (state == BotConnection.State.BINDER_NO_PERMISSION &&
+            botConnection.isPermissionDenied
+        ) {
             setStatus("Izin Shizuku ditolak.")
         }
     }
 
-    // Fires the moment the Shizuku server hands this process its binder
-    // (e.g. Shizuku was started after RoboRok). Only updates the status
-    // text; connecting still happens via the "Hubungkan Shizuku" button.
-    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        handler.post {
-            if (service == null) {
-                shizukuStatusView.text = "Shizuku: aktif — tekan Hubungkan Shizuku"
-            }
-        }
-    }
-
-    private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        handler.post {
-            if (service == null) {
+    private fun renderConnectionState() {
+        when (botConnection.state) {
+            BotConnection.State.READY ->
+                shizukuStatusView.text = "Shizuku: terhubung"
+            BotConnection.State.NO_BINDER ->
                 shizukuStatusView.text = "Shizuku: belum aktif"
-            }
+            BotConnection.State.BINDER_NO_PERMISSION ->
+                shizukuStatusView.text = if (botConnection.isPermissionDenied) {
+                    "Shizuku: izin ditolak"
+                } else {
+                    "Shizuku: aktif — tekan Hubungkan Shizuku"
+                }
         }
     }
 
@@ -240,7 +222,7 @@ class MainActivity : Activity() {
         btnRow.addView(Button(this).apply {
             text = "Stop"
             setOnClickListener {
-                service?.stopBot()
+                botConnection.stopBot()
                 setStatus("Bot dihentikan.")
                 refreshLog()
             }
@@ -267,13 +249,9 @@ class MainActivity : Activity() {
 
         restorePrefs()
         attachSaveListeners()
-        try {
-            Shizuku.addRequestPermissionResultListener(permissionListener)
-            Shizuku.addBinderReceivedListener(binderReceivedListener)
-            Shizuku.addBinderDeadListener(binderDeadListener)
-        } catch (_: Throwable) {
-            // Shizuku bookkeeping must never crash the launch.
-        }
+        botConnection = BotConnection.get(this)
+        botConnection.addListener(connectionListener)
+        renderConnectionState()
         showStoredCrashReport()
     }
 
@@ -287,22 +265,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         updateOverlayStatus()
-        refreshShizukuBinderStatus()
-    }
-
-    // Re-read the binder state every time the screen comes back, so the
-    // status text catches up if Shizuku started while we were away.
-    private fun refreshShizukuBinderStatus() {
-        if (service != null) return // user service already bound
-        try {
-            shizukuStatusView.text = if (Shizuku.pingBinder()) {
-                "Shizuku: aktif — tekan Hubungkan Shizuku"
-            } else {
-                "Shizuku: belum aktif"
-            }
-        } catch (_: Throwable) {
-            // Status text only; never let Shizuku break onResume.
-        }
+        // Re-read the shared connection state every time the screen comes
+        // back, so the status catches up if Shizuku started while away.
+        botConnection.refresh()
+        renderConnectionState()
     }
 
     override fun onPause() {
@@ -311,11 +277,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        try {
-            Shizuku.removeRequestPermissionResultListener(permissionListener)
-            Shizuku.removeBinderReceivedListener(binderReceivedListener)
-            Shizuku.removeBinderDeadListener(binderDeadListener)
-        } catch (_: Throwable) {
+        if (::botConnection.isInitialized) {
+            botConnection.removeListener(connectionListener)
         }
         super.onDestroy()
     }
@@ -426,29 +389,25 @@ class MainActivity : Activity() {
     }
 
     private fun connectShizuku() {
-        // Every Shizuku call except pingBinder() goes through
-        // requireService() and throws IllegalStateException when the binder
-        // is not (or no longer) received. With Shizuku stopped that must
-        // only degrade the status text, never crash. The catch is Throwable,
-        // not Exception: a missing Shizuku library class surfaces as
-        // NoClassDefFoundError (an Error) the moment this code touches the
-        // Shizuku class, and that must degrade the same way.
-        try {
-            if (!Shizuku.pingBinder()) {
-                shizukuStatusView.text = "Shizuku: belum aktif"
+        // The whole sequence (binder check, permission request, bind)
+        // lives in BotConnection, shared with the overlay panel. The state
+        // listener re-renders the status text as it progresses; here we
+        // only translate the immediate outcome into the detail line.
+        when (botConnection.connect()) {
+            BotConnection.ConnectResult.READY ->
+                setStatus("Sudah terhubung.")
+            BotConnection.ConnectResult.NO_BINDER ->
                 setStatus("Shizuku belum aktif. Buka aplikasi Shizuku dan aktifkan dulu (wireless debugging / ADB), lalu coba lagi.")
-                return
-            }
-            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                bindService()
-            } else {
-                Shizuku.requestPermission(0)
+            BotConnection.ConnectResult.PERMISSION_REQUESTED -> {
                 shizukuStatusView.text = "Shizuku: menunggu izin…"
                 setStatus("Menunggu izin Shizuku…")
             }
-        } catch (e: Throwable) {
-            shizukuStatusView.text = "Shizuku: error"
-            setStatus("Gagal menghubungi Shizuku: " + e.message)
+            BotConnection.ConnectResult.CONNECTING ->
+                setStatus("Menghubungkan ke proses Shizuku…")
+            BotConnection.ConnectResult.ERROR -> {
+                shizukuStatusView.text = "Shizuku: error"
+                setStatus("Gagal menghubungi Shizuku: " + botConnection.lastErrorMessage)
+            }
         }
     }
 
@@ -505,31 +464,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun bindService() {
-        if (service != null) {
-            setStatus("Sudah terhubung.")
-            return
-        }
-        try {
-            // Args construction stays inside the try: merely loading the
-            // Shizuku class can throw NoClassDefFoundError when a Shizuku
-            // library class is missing, and that is an Error, not an
-            // Exception, so the catch is Throwable.
-            val args = Shizuku.UserServiceArgs(
-                ComponentName(packageName, RoborokService::class.java.name)
-            ).daemon(false).processNameSuffix("bot").debuggable(false).version(1)
-            Shizuku.bindUserService(args, connection)
-            setStatus("Menghubungkan ke proses Shizuku…")
-        } catch (e: Throwable) {
-            shizukuStatusView.text = "Shizuku: error"
-            setStatus("Gagal menghubungkan ke Shizuku: " + e.message)
-        }
-    }
-
     private fun startBot() {
         savePrefs()
-        val svc = service
-        if (svc == null) {
+        if (!botConnection.isReady()) {
             setStatus("Belum terhubung ke Shizuku. Tekan \"Hubungkan Shizuku\" dulu.")
             return
         }
@@ -549,8 +486,7 @@ class MainActivity : Activity() {
                 return
             }
         }
-        val binaryPath = applicationInfo.nativeLibraryDir + "/libroborok.so"
-        when (svc.startBot(buildConfig(), binaryPath)) {
+        when (botConnection.startBot(buildConfig())) {
             0 -> setStatus("Bot dimulai. Buka Rise of Kingdoms, bot akan mengambil alih.")
             1 -> setStatus("Bot sudah berjalan.")
             else -> setStatus("Gagal memulai bot — lihat log.")
@@ -563,7 +499,7 @@ class MainActivity : Activity() {
         handler.postDelayed(object : Runnable {
             override fun run() {
                 refreshLog()
-                if (service?.isRunning == true) {
+                if (botConnection.isRunning()) {
                     handler.postDelayed(this, 3000)
                 }
             }
@@ -571,9 +507,9 @@ class MainActivity : Activity() {
     }
 
     private fun refreshLog() {
-        try {
-            logView.text = service?.tailLog(6000) ?: logView.text
-        } catch (_: Exception) {
+        val log = botConnection.tailLog(6000)
+        if (log != null) {
+            logView.text = log
         }
     }
 

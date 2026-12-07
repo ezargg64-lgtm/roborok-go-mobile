@@ -5,11 +5,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.ComponentName;
 import android.content.Intent;
-import android.content.ServiceConnection;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -19,7 +16,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.RemoteException;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -32,16 +28,16 @@ import android.widget.TextView;
 
 import org.json.JSONException;
 
-import rikka.shizuku.Shizuku;
-
 /**
  * Floating overlay (game-booster style bubble) for RoboRok. Runs in the app
  * process as a foreground service and draws over other apps with
  * TYPE_APPLICATION_OVERLAY: a small draggable "R" icon that snaps to the
  * screen edge, expanding on tap into a compact bot control panel.
  *
- * This is app-process UI only — bot commands still go through the Shizuku
- * user service (IRoborokService), bound here independently so the panel
+ * This is app-process UI only — bot commands go through the Shizuku user
+ * service (IRoborokService) via BotConnection, the process-wide connection
+ * owner shared with MainActivity. The panel renders BotConnection's state
+ * and can run the full connect sequence itself (HUBUNGKAN button), so it
  * works even if MainActivity was never opened in this session. The config
  * for Start comes from the persisted SharedPreferences via BotConfig, the
  * same helper MainActivity uses.
@@ -71,24 +67,15 @@ public class OverlayService extends Service {
     private TextView panelStatusView;
     private TextView panelLogView;
     private ScrollView panelLogScroll;
+    private Button panelConnectBtn;
+    private Button panelStartBtn;
+    private Button panelStopBtn;
     private boolean panelVisible;
 
-    private IRoborokService botService;
-    private Shizuku.UserServiceArgs botArgs;
+    private BotConnection botConnection;
 
-    private final ServiceConnection botConnection = new ServiceConnection() {
-        @Override
-        public void onServiceConnected(ComponentName name, IBinder binder) {
-            botService = IRoborokService.Stub.asInterface(binder);
-            refreshPanel();
-        }
-
-        @Override
-        public void onServiceDisconnected(ComponentName name) {
-            botService = null;
-            refreshPanel();
-        }
-    };
+    // BotConnection notifies on the main thread; the panel just re-renders.
+    private final BotConnection.Listener connectionListener = state -> refreshPanel();
 
     private final Runnable logRefresher = new Runnable() {
         @Override
@@ -127,7 +114,9 @@ public class OverlayService extends Service {
             stopSelf();
             return;
         }
-        connectBotService();
+        botConnection = BotConnection.get(this);
+        botConnection.addListener(connectionListener);
+        refreshPanel();
     }
 
     @Override
@@ -139,16 +128,14 @@ public class OverlayService extends Service {
     public void onDestroy() {
         running = false;
         handler.removeCallbacks(logRefresher);
+        if (botConnection != null) {
+            // Only detach this panel as an observer. The binding itself is
+            // shared process-wide and stays up for MainActivity.
+            botConnection.removeListener(connectionListener);
+        }
         if (windowManager != null) {
             if (iconView != null) windowManager.removeView(iconView);
             if (panelView != null) windowManager.removeView(panelView);
-        }
-        if (botArgs != null) {
-            try {
-                Shizuku.unbindUserService(botArgs, botConnection, true);
-            } catch (Exception ignored) {
-            }
-            botService = null;
         }
         super.onDestroy();
     }
@@ -265,12 +252,15 @@ public class OverlayService extends Service {
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button startBtn = smallButton("Mulai");
-        startBtn.setOnClickListener(v -> startBotFromPanel());
-        btnRow.addView(startBtn);
-        Button stopBtn = smallButton("Stop");
-        stopBtn.setOnClickListener(v -> stopBotFromPanel());
-        btnRow.addView(stopBtn);
+        panelConnectBtn = smallButton("HUBUNGKAN");
+        panelConnectBtn.setOnClickListener(v -> connectFromPanel());
+        btnRow.addView(panelConnectBtn);
+        panelStartBtn = smallButton("Mulai");
+        panelStartBtn.setOnClickListener(v -> startBotFromPanel());
+        btnRow.addView(panelStartBtn);
+        panelStopBtn = smallButton("Stop");
+        panelStopBtn.setOnClickListener(v -> stopBotFromPanel());
+        btnRow.addView(panelStopBtn);
         Button openBtn = smallButton("Buka Aplikasi");
         openBtn.setOnClickListener(v -> {
             Intent intent = new Intent(this, MainActivity.class)
@@ -391,34 +381,39 @@ public class OverlayService extends Service {
         }
     }
 
-    // ---- Bot control via the panel's own Shizuku binding ----
+    // ---- Bot control via the shared BotConnection ----
 
-    private void connectBotService() {
-        if (botService != null) return;
-        // checkSelfPermission/bindUserService throw IllegalStateException
-        // when the Shizuku binder is not (or no longer) received; with
-        // Shizuku stopped the panel simply stays unconnected.
-        try {
-            if (!Shizuku.pingBinder()) return;
-            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return;
-            botArgs = new Shizuku.UserServiceArgs(
-                    new ComponentName(getPackageName(), RoborokService.class.getName()))
-                    .daemon(false).processNameSuffix("bot").debuggable(false).version(1);
-            Shizuku.bindUserService(botArgs, botConnection);
-        } catch (Throwable ignored) {
-            // Throwable, not Exception: a missing Shizuku library class
-            // surfaces as NoClassDefFoundError (an Error) on first touch.
+    // Runs the same connect sequence as MainActivity's Hubungkan button:
+    // binder check, Shizuku permission request (the dialog is hosted by
+    // the Shizuku manager app, so it works from this service context),
+    // then the user-service bind. Progress arrives via connectionListener.
+    private void connectFromPanel() {
+        switch (botConnection.connect()) {
+            case READY:
+                panelStatusView.setText("Shizuku: terhubung.");
+                break;
+            case NO_BINDER:
+                panelStatusView.setText(
+                        "Shizuku belum aktif — nyalakan Shizuku dulu, lalu tekan HUBUNGKAN lagi.");
+                break;
+            case PERMISSION_REQUESTED:
+                panelStatusView.setText(
+                        "Menunggu izin Shizuku — setujui pada dialog yang muncul…");
+                break;
+            case CONNECTING:
+                panelStatusView.setText("Menghubungkan ke Shizuku…");
+                break;
+            case ERROR:
+                panelStatusView.setText(
+                        "Gagal menghubungi Shizuku: " + botConnection.getLastErrorMessage());
+                break;
         }
     }
 
     private void startBotFromPanel() {
-        if (botService == null) {
-            connectBotService();
-            if (botService == null) {
-                panelStatusView.setText(
-                        "Shizuku belum terhubung — buka aplikasi RoboRok dan hubungkan Shizuku dulu.");
-                return;
-            }
+        if (!botConnection.isReady()) {
+            refreshPanel();
+            return;
         }
         // Required key depends on the vision provider, same as MainActivity.
         String provider = prefs.getString("vision_provider", "roboflow");
@@ -435,9 +430,8 @@ public class OverlayService extends Service {
                 return;
             }
         }
-        String binaryPath = getApplicationInfo().nativeLibraryDir + "/libroborok.so";
         try {
-            int result = botService.startBot(BotConfig.build(prefs), binaryPath);
+            int result = botConnection.startBot(BotConfig.build(prefs));
             if (result == 0) {
                 panelStatusView.setText("Bot dimulai.");
             } else if (result == 1) {
@@ -445,44 +439,47 @@ public class OverlayService extends Service {
             } else {
                 panelStatusView.setText("Gagal memulai bot — lihat log.");
             }
-        } catch (RemoteException | JSONException e) {
+        } catch (JSONException e) {
             panelStatusView.setText("Gagal memulai bot — lihat log.");
         }
         refreshPanel();
     }
 
     private void stopBotFromPanel() {
-        if (botService != null) {
-            try {
-                botService.stopBot();
-                panelStatusView.setText("Bot dihentikan.");
-            } catch (RemoteException ignored) {
-            }
-        }
+        botConnection.stopBot();
         refreshPanel();
+        panelStatusView.setText("Bot dihentikan.");
     }
 
     private void refreshPanel() {
-        if (panelStatusView == null) return;
-        if (panelStatusView != null) {
-            if (botService == null) {
-                panelStatusView.setText(
-                        "Shizuku: belum terhubung (buka aplikasi untuk menghubungkan).");
-            } else {
-                try {
-                    panelStatusView.setText(botService.isRunning()
-                            ? "Bot: berjalan" : "Bot: berhenti");
-                } catch (RemoteException e) {
-                    panelStatusView.setText("Shizuku: terputus");
-                }
+        if (panelStatusView == null || botConnection == null) return;
+        BotConnection.State state = botConnection.getState();
+        boolean ready = state == BotConnection.State.READY;
+        // HUBUNGKAN only while unconnected; Mulai/Stop only once READY.
+        panelConnectBtn.setVisibility(ready ? View.GONE : View.VISIBLE);
+        panelStartBtn.setVisibility(ready ? View.VISIBLE : View.GONE);
+        panelStopBtn.setVisibility(ready ? View.VISIBLE : View.GONE);
+        if (!ready) {
+            switch (state) {
+                case NO_BINDER:
+                    panelStatusView.setText(
+                            "Shizuku: belum aktif — nyalakan Shizuku, lalu tekan HUBUNGKAN.");
+                    break;
+                case BINDER_NO_PERMISSION:
+                    panelStatusView.setText(botConnection.isPermissionDenied()
+                            ? "Izin Shizuku ditolak — tekan HUBUNGKAN untuk mencoba lagi."
+                            : "Shizuku: aktif — tekan HUBUNGKAN untuk menyambung.");
+                    break;
+                default:
+                    break;
             }
+            return;
         }
-        if (botService != null && panelLogView != null) {
-            try {
-                panelLogView.setText(botService.tailLog(1500));
-                panelLogScroll.post(() -> panelLogScroll.fullScroll(View.FOCUS_DOWN));
-            } catch (Exception ignored) {
-            }
+        panelStatusView.setText(botConnection.isRunning() ? "Bot: berjalan" : "Bot: berhenti");
+        String log = botConnection.tailLog(1500);
+        if (log != null && panelLogView != null) {
+            panelLogView.setText(log);
+            panelLogScroll.post(() -> panelLogScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
 }

@@ -62,6 +62,14 @@ class RoborokApp : Application() {
     override fun onCreate() {
         super.onCreate()
         installCrashHandler()
+        // Create the shared Shizuku connection owner now so its binder and
+        // permission listeners are registered from process start, whichever
+        // UI (activity or overlay) the process was started for. It does not
+        // bind anything yet; connecting stays an explicit user action.
+        try {
+            BotConnection.get(this)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun installCrashHandler() {

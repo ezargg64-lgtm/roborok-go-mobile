@@ -54,6 +54,7 @@ REQUIRED=(
   'Lmoe/shizuku/server/IShizukuService$Stub;'
   'Lid/ezar/roborok/MainActivity;'
   'Lid/ezar/roborok/RoborokApp;'
+  'Lid/ezar/roborok/BotConnection;'
   'Lid/ezar/roborok/OverlayService;'
   'Lid/ezar/roborok/RoborokService;'
 )
